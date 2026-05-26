@@ -1,11 +1,15 @@
 # Environments
 .env
 .venv
+.env.local
+*.pem
+*.key
 env/
 venv/
 ENV/
 env.bak/
 venv.bak/
+echo .env >> .gitignore
 
 # Byte-compiled / optimized / DLL files
 __pycache__/

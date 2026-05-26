@@ -341,8 +341,7 @@ def _send_email(to, subject, html_body):
 # ── OAuth config — baca murni dari .env ────────────────────────────────────
 ENV_CLIENT_ID     = os.environ.get("GOOGLE_CLIENT_ID", "").strip()
 ENV_CLIENT_SECRET = os.environ.get("GOOGLE_CLIENT_SECRET", "").strip()
-AG_CLIENT_ID      = "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com"
-AG_CLIENT_SECRET  = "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"
+
 
 SCOPES = " ".join([
     "https://www.googleapis.com/auth/cloud-platform",
