@@ -1,0 +1,12 @@
+{
+  "name": "antigravity-gemini-dashboard",
+  "version": "1.0.0",
+  "description": "Antigravity Gemini Quota Dashboard with auto-restart on changes",
+  "main": "app.py",
+  "scripts": {
+    "dev": "nodemon --watch app.py --watch pages.py --exec python app.py"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.0"
+  }
+}

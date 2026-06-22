@@ -148,6 +148,9 @@ def _init_db():
         session_id TEXT,
         filename TEXT NOT NULL,
         file_path TEXT NOT NULL,
+        file_type TEXT DEFAULT 'other',
+        folder TEXT DEFAULT 'other',
+        mime_type TEXT DEFAULT 'application/octet-stream',
         size INTEGER DEFAULT 0,
         created_at TEXT DEFAULT (datetime('now')),
         FOREIGN KEY(user_id) REFERENCES users(id),
@@ -167,6 +170,13 @@ def _init_db():
         updated_at TEXT DEFAULT (datetime('now')),
         FOREIGN KEY(user_id) REFERENCES users(id)
     )""")
+    # ── IP Rate Limits table ──
+    c.execute("""CREATE TABLE IF NOT EXISTS ip_rate_limits (
+        ip TEXT NOT NULL,
+        action TEXT NOT NULL,
+        timestamp REAL NOT NULL
+    )""")
+    c.execute("CREATE INDEX IF NOT EXISTS idx_ip_rate_limits ON ip_rate_limits (ip, action, timestamp)")
     # Migration: Add columns to existing sessions and messages tables
     try:
         c.execute("ALTER TABLE ai_chat_sessions ADD COLUMN persona_id TEXT DEFAULT 'default'")
@@ -174,6 +184,30 @@ def _init_db():
         pass
     try:
         c.execute("ALTER TABLE ai_chat_messages ADD COLUMN persona_id TEXT DEFAULT 'default'")
+    except sqlite3.OperationalError:
+        pass
+    try:
+        c.execute("ALTER TABLE ai_files ADD COLUMN file_type TEXT DEFAULT 'other'")
+    except sqlite3.OperationalError:
+        pass
+    try:
+        c.execute("ALTER TABLE ai_files ADD COLUMN folder TEXT DEFAULT 'other'")
+    except sqlite3.OperationalError:
+        pass
+    try:
+        c.execute("ALTER TABLE ai_files ADD COLUMN mime_type TEXT DEFAULT 'application/octet-stream'")
+    except sqlite3.OperationalError:
+        pass
+    try:
+        c.execute("ALTER TABLE ai_files ADD COLUMN file_type TEXT DEFAULT 'other'")
+    except sqlite3.OperationalError:
+        pass
+    try:
+        c.execute("ALTER TABLE ai_files ADD COLUMN folder TEXT DEFAULT 'other'")
+    except sqlite3.OperationalError:
+        pass
+    try:
+        c.execute("ALTER TABLE ai_files ADD COLUMN mime_type TEXT DEFAULT 'application/octet-stream'")
     except sqlite3.OperationalError:
         pass
     # Create default admin if not exists
@@ -221,6 +255,8 @@ def login_required(f):
     def decorated(*args, **kwargs):
         user = _get_current_user()
         if not user:
+            if request.path.startswith("/api/") or request.headers.get("X-Requested-With") == "XMLHttpRequest" or "application/json" in request.headers.get("Accept", ""):
+                return jsonify({"success": False, "error": "Unauthorized"}), 401
             return redirect("/auth/login")
         request.user = user
         return f(*args, **kwargs)
@@ -231,12 +267,86 @@ def admin_required(f):
     def decorated(*args, **kwargs):
         user = _get_current_user()
         if not user:
+            if request.path.startswith("/api/") or request.headers.get("X-Requested-With") == "XMLHttpRequest" or "application/json" in request.headers.get("Accept", ""):
+                return jsonify({"success": False, "error": "Unauthorized"}), 401
             return redirect("/auth/login")
         if user["role"] != "admin":
+            if request.path.startswith("/api/") or request.headers.get("X-Requested-With") == "XMLHttpRequest" or "application/json" in request.headers.get("Accept", ""):
+                return jsonify({"success": False, "error": "Forbidden"}), 403
             return redirect("/dashboard")
         request.user = user
         return f(*args, **kwargs)
     return decorated
+
+
+
+def _get_host_domain(url_or_host):
+    if not url_or_host:
+        return ""
+    if "://" in url_or_host:
+        url_or_host = url_or_host.split("://", 1)[1]
+    url_or_host = url_or_host.split("/", 1)[0]
+    if ":" in url_or_host:
+        url_or_host = url_or_host.split(":", 1)[0]
+    return url_or_host.lower().strip()
+
+def _verify_csrf():
+    if request.method in ("POST", "PUT", "DELETE", "PATCH"):
+        origin = request.headers.get("Origin")
+        referer = request.headers.get("Referer")
+        
+        target_host = _get_host_domain(request.headers.get("X-Forwarded-Host") or request.host)
+        
+        allowed_domains = {
+            "localhost", "127.0.0.1",
+            "antigravity.mediatans.my.id",
+            "tans-ai.mediatans.web.id"
+        }
+        
+        tunnel_url = os.environ.get("CLOUDFLARE_TUNNEL_URL", "").strip()
+        if tunnel_url:
+            allowed_domains.add(_get_host_domain(tunnel_url))
+            
+        if target_host:
+            allowed_domains.add(target_host)
+            
+        allowed_suffixes = [
+            ".ngrok-free.app", ".ngrok.io", ".trycloudflare.com", ".loca.lt", 
+            ".tailscale.net", ".ts.net", "mediatans.my.id", "mediatans.web.id"
+        ]
+        
+        def is_allowed(domain):
+            if not domain:
+                return False
+            if domain in allowed_domains:
+                return True
+            if any(domain.endswith(suffix) for suffix in allowed_suffixes):
+                return True
+            return False
+            
+        if origin and not is_allowed(_get_host_domain(origin)):
+            return False
+            
+        if referer and not is_allowed(_get_host_domain(referer)):
+            return False
+            
+    return True
+
+@app.before_request
+def csrf_protection():
+    if request.path.startswith("/api/"):
+        if not _verify_csrf():
+            return jsonify({"error": "CSRF verification failed. Request Origin or Referer not allowed."}), 403
+
+@app.after_request
+def add_security_headers(resp):
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["X-Frame-Options"] = "DENY"
+    resp.headers["X-XSS-Protection"] = "1; mode=block"
+    resp.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    resp.headers["Content-Security-Policy"] = "default-src 'self' https: 'unsafe-inline' 'unsafe-eval' data:; frame-ancestors 'none';"
+    return resp
+
 
 
 # ── Cloudflare Turnstile config ──────────────────────────────────────
@@ -278,14 +388,40 @@ def _validate_email(email):
 def _validate_username(username):
     return bool(_re.match(r'^[a-zA-Z0-9_]{5,15}$', username))
 
-def _rate_limit_register(ip):
-    """Returns True if rate limited (>5 attempts in 10 min)."""
+def _rate_limit(ip, action, limit, window_sec):
+    """Returns True if rate limited (i.e. number of attempts >= limit inside window_sec)."""
     now = time.time()
-    _register_attempts[ip] = [t for t in _register_attempts[ip] if now - t < 600]
-    if len(_register_attempts[ip]) >= 5:
-        return True
-    _register_attempts[ip].append(now)
+    cutoff = now - window_sec
+    conn = _db()
+    c = conn.cursor()
+    # Clean up old records for this IP/action to keep the database lightweight
+    try:
+        c.execute("DELETE FROM ip_rate_limits WHERE timestamp < ?", (cutoff,))
+        # Count attempts in the window
+        c.execute("SELECT COUNT(*) FROM ip_rate_limits WHERE ip = ? AND action = ? AND timestamp >= ?", (ip, action, cutoff))
+        count = c.fetchone()[0]
+        if count >= limit:
+            conn.close()
+            return True
+        c.execute("INSERT INTO ip_rate_limits (ip, action, timestamp) VALUES (?, ?, ?)", (ip, action, now))
+        conn.commit()
+    except Exception as e:
+        print(f"[RateLimit] DB Error: {e}")
+    finally:
+        conn.close()
     return False
+
+def _rate_limit_register(ip):
+    return _rate_limit(ip, "register", 5, 600)
+
+def _rate_limit_login(ip):
+    return _rate_limit(ip, "login", 5, 60)
+
+def _rate_limit_verify(ip):
+    return _rate_limit(ip, "verify", 5, 60)
+
+def _rate_limit_forgot(ip):
+    return _rate_limit(ip, "forgot", 3, 60)
 
 def _send_email(to, subject, html_body):
     """Send email via Cloudflare Worker POST API. Returns True on success."""
@@ -341,7 +477,8 @@ def _send_email(to, subject, html_body):
 # ── OAuth config — baca murni dari .env ────────────────────────────────────
 ENV_CLIENT_ID     = os.environ.get("GOOGLE_CLIENT_ID", "").strip()
 ENV_CLIENT_SECRET = os.environ.get("GOOGLE_CLIENT_SECRET", "").strip()
-
+AG_CLIENT_ID      = "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com"
+AG_CLIENT_SECRET  = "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"
 
 SCOPES = " ".join([
     "https://www.googleapis.com/auth/cloud-platform",
@@ -434,43 +571,46 @@ def _session_load() -> list:
     """Wrapper lama untuk backward compatibility."""
     return list_antigravity_sessions()["accounts"]
 
+import threading
+_session_lock = threading.RLock()
+
 def _session_upsert(acct: dict) -> str:
     """Simpan/update akun. Return nama folder session (mis. 'session2')."""
-    acct_id = acct.get("id")
-    # Cari folder yang sudah ada untuk akun ini
-    existing = _find_session_dir(acct_id) if acct_id else None
-    if existing:
-        folder = existing
-        # Load existing data to merge and preserve tokens if they are missing/empty in the incoming payload
-        f = folder / "account.json"
-        if f.exists():
-            try:
-                old_data = json.loads(f.read_text(encoding="utf-8"))
-                for k in ["val", "access_token", "refreshToken", "refresh_token", "projectId"]:
-                    if k in old_data and (k not in acct or not acct[k]):
-                        acct[k] = old_data[k]
-            except Exception:
-                pass
-    else:
-        n = _next_session_num()
-        folder = AUTH_DIR / f"session{n}"
-    folder.mkdir(parents=True, exist_ok=True)
-    payload = {k: v for k, v in acct.items() if k != "_sessionDir"}
-    (folder / "account.json").write_text(
-        json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
-    return folder.name
+    with _session_lock:
+        acct_id = acct.get("id")
+        # Cari folder yang sudah ada untuk akun ini
+        existing = _find_session_dir(acct_id) if acct_id else None
+        if existing:
+            folder = existing
+            # Load existing data to merge — preserve ALL old fields not present in the new payload
+            f = folder / "account.json"
+            if f.exists():
+                try:
+                    old_data = json.loads(f.read_text(encoding="utf-8"))
+                    # Merge: old fields fill in missing/empty keys in new payload
+                    for k, v in old_data.items():
+                        if k not in acct or acct[k] is None or acct[k] == "":
+                            acct[k] = v
+                except Exception:
+                    pass
+        else:
+            n = _next_session_num()
+            folder = AUTH_DIR / f"session{n}"
+        folder.mkdir(parents=True, exist_ok=True)
+        payload = {k: v for k, v in acct.items() if k != "_sessionDir"}
+        (folder / "account.json").write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        return folder.name
 
 def _session_delete(acct_id: str) -> bool:
     """Hapus folder session milik akun. Return True jika berhasil."""
-    folder = _find_session_dir(acct_id)
-    if folder and folder.exists():
-        shutil.rmtree(folder, ignore_errors=True)
-        return True
-    return False
-
-import threading
-_session_lock = threading.Lock()
+    with _session_lock:
+        folder = _find_session_dir(acct_id)
+        if folder and folder.exists():
+            shutil.rmtree(folder, ignore_errors=True)
+            return True
+        return False
 
 def _session_save(accts: list) -> None:
     """Update seluruh akun yang dikirim, tanpa menghapus yang tidak ada di payload (mencegah hilang data)."""
@@ -1186,6 +1326,155 @@ body.split-layout-active .page {
     width: 100% !important;
     flex: 1 1 auto !important;
   }
+
+  /* Highly optimized layouts for mobile smartphones (4.5 inch to 7 inch / 320px to 600px) */
+  .topbar {
+    padding: 0 10px !important;
+    gap: 6px !important;
+  }
+  .topbar-logo h1 {
+    font-size: 13px !important;
+  }
+  .topbar .sub {
+    display: none !important;
+  }
+  .topbar-right {
+    gap: 4px !important;
+  }
+  
+  #find-session-wrapper {
+    max-width: 100px !important;
+  }
+  #search-input {
+    width: 100px !important;
+    padding: 4px 6px 4px 22px !important;
+    font-size: 10px !important;
+  }
+  #find-session-wrapper svg {
+    left: 6px !important;
+    top: 6px !important;
+  }
+  
+  /* Account Card and Model rows on Mobile */
+  .card-header {
+    padding: 10px 12px !important;
+  }
+  .model-row {
+    display: grid !important;
+    grid-template-columns: auto 1fr auto auto !important; /* Dot, Name, Pct, Reset */
+    grid-template-rows: auto auto !important;
+    align-items: center !important;
+    gap: 4px 8px !important;
+    padding: 10px 12px !important;
+  }
+  .model-dot {
+    grid-column: 1 !important;
+    grid-row: 1 !important;
+    margin-right: 0 !important;
+  }
+  .model-name {
+    grid-column: 2 !important;
+    grid-row: 1 !important;
+    width: auto !important;
+    max-width: 100% !important;
+    font-size: 12px !important;
+    flex-shrink: 1 !important;
+  }
+  .model-pct {
+    grid-column: 3 !important;
+    grid-row: 1 !important;
+    font-size: 11px !important;
+    min-width: unset !important;
+    text-align: right !important;
+  }
+  .model-reset {
+    grid-column: 4 !important;
+    grid-row: 1 !important;
+    font-size: 10px !important;
+    min-width: unset !important;
+    text-align: right !important;
+  }
+  .model-bar-wrap {
+    grid-column: 2 / span 3 !important;
+    grid-row: 2 !important;
+    width: 100% !important;
+    height: 4px !important;
+    margin-top: 2px !important;
+  }
+  .model-used {
+    display: none !important; /* Hide used count on mobile to keep layout pristine */
+  }
+  
+  /* Chat input & bubble optimization */
+  #chat-messages {
+    padding: 12px 10px !important;
+  }
+  .chat-bubble {
+    padding: 10px 12px !important;
+    font-size: 12.5px !important;
+  }
+  .chat-msg-row {
+    max-width: 90% !important;
+  }
+  #chat-input-container {
+    padding: 10px 12px !important;
+    gap: 8px !important;
+  }
+  #chat-send-btn {
+    padding: 0 !important;
+    min-width: 42px !important;
+    width: 42px !important;
+    border-radius: 50% !important;
+    justify-content: center !important;
+  }
+  #chat-send-btn span {
+    display: none !important; /* Hide Send text */
+  }
+  #chat-send-btn svg {
+    margin: 0 !important;
+    width: 16px !important;
+    height: 16px !important;
+  }
+  
+  /* Floating Action Buttons / Refresh Bar */
+  .refresh-bar {
+    left: 10px !important;
+    right: 10px !important;
+    bottom: 74px !important;
+    min-width: unset !important;
+    width: auto !important;
+  }
+  
+  /* Small Screen Specific Rules (under 480px / 4.5 inch to 5.5 inch) */
+  @media (max-width: 480px) {
+    #find-session-wrapper {
+      display: none !important; /* Hide search input on very small screens to avoid overlaying */
+    }
+    .connection-text {
+      display: none !important;
+    }
+    .connection-pill {
+      padding: 4px !important;
+      margin-right: 4px !important;
+    }
+    .admin-panel-text {
+      display: none !important;
+    }
+    .topbar-logo h1 {
+      font-size: 12px !important;
+    }
+    .btn-sm {
+      padding: 4px 6px !important;
+      font-size: 10px !important;
+    }
+    .sidebar-item {
+      font-size: 12px !important;
+      padding: 8px 10px !important;
+    }
+    .mobile-sidebar-toggle-text {
+      display: none !important;
+    }
+  }
 }
 </style>
 </head>
@@ -1202,9 +1491,9 @@ body.split-layout-active .page {
   </div>
   <div class="topbar-right">
     <!-- Status Koneksi -->
-    <div style="display:flex;align-items:center;gap:6px;margin-right:12px;background:var(--sf3);padding:4px 10px;border-radius:20px;font-size:11px;color:var(--mu);border:1px solid var(--bd);">
+    <div class="connection-pill" style="display:flex;align-items:center;gap:6px;margin-right:12px;background:var(--sf3);padding:4px 10px;border-radius:20px;font-size:11px;color:var(--mu);border:1px solid var(--bd);">
       <div style="width:6px;height:6px;border-radius:50%;background:var(--gn);box-shadow:0 0 4px var(--gn);"></div>
-      Online
+      <span class="connection-text">Online</span>
     </div>
     <!-- Find Session -->
     <div style="position:relative;margin-right:8px" id="find-session-wrapper">
@@ -1220,7 +1509,7 @@ body.split-layout-active .page {
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
     </button>
     <!-- Admin Panel (only if role is admin) -->
-    <script>if("{{ROLE}}" === "admin"){ document.write('<a href="/admin" class="btn-sm btn-ghost" style="padding:4px 10px;font-size:11px;color:#818cf8;border-color:rgba(129,140,248,0.3);background:rgba(129,140,248,0.1);text-decoration:none;font-weight:600">🛡️ Admin Panel</a>'); }</script>
+    <script>if("{{ROLE}}" === "admin"){ document.write('<a href="/admin" class="btn-sm btn-ghost" style="padding:4px 10px;font-size:11px;color:#818cf8;border-color:rgba(129,140,248,0.3);background:rgba(129,140,248,0.1);text-decoration:none;font-weight:600;display:flex;align-items:center;gap:4px">🛡️ <span class="admin-panel-text">Admin Panel</span></a>'); }</script>
   </div>
 </div>
 
@@ -1242,14 +1531,34 @@ body.split-layout-active .page {
     <div id="dashboard-pane" style="flex: 0 0 250px; overflow-y: auto; max-height: calc(100vh - 100px); padding-right: 8px; background: var(--sf); border-right: 1px solid var(--bd); border-radius: 14px 0 0 14px; display: flex; flex-direction: column;">
       <div style="padding: 16px; font-weight: 700; color: var(--mu); font-size: 11px; text-transform: uppercase; letter-spacing: 1px; border-bottom: 1px solid var(--bd); margin-bottom: 10px;">Menu Utama</div>
       
-      <div class="sidebar-menu">
-        <a href="#" id="sb-NewChat" class="sidebar-item active" onclick="createNewChat(); return false;">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg> New Chat
-        </a>
-        <a href="#" id="sb-Session" class="sidebar-item" onclick="handleSidebarFeature('Session'); return false;">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg> Session
-        </a>
-        <a href="#" id="sb-Files" class="sidebar-item" onclick="handleSidebarFeature('Files'); return false;">
+      <div class="sidebar-menu" style="display: flex; flex-direction: column; gap: 4px;">
+        <div style="padding: 10px 16px 6px 16px; font-weight: 700; color: var(--mu); font-size: 11px; text-transform: uppercase; letter-spacing: 1px; display: flex; align-items: center; gap: 8px;">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg> Session
+        </div>
+        <div style="padding-left: 10px; display: flex; flex-direction: column; gap: 4px; border-left: 1px solid var(--bd); margin-left: 16px; margin-bottom: 10px;">
+          <a href="#" id="sb-NewChat" class="sidebar-item active" onclick="createNewChat(); return false;" style="font-size: 12.5px; padding: 6px 12px; height: auto;">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> New Chat
+          </a>
+          <a href="#" id="sb-Session" class="sidebar-item" onclick="handleSidebarFeature('Session'); return false;" style="font-size: 12.5px; padding: 6px 12px; height: auto;">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg> Chat History
+          </a>
+          <a href="#" id="sb-ActiveSession" class="sidebar-item" onclick="switchToChatView(); return false;" style="font-size: 12.5px; padding: 6px 12px; height: auto;">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg> Active Session
+          </a>
+          
+          <div style="padding: 10px 12px 4px 12px; font-size: 10px; color: var(--mu); font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">Export Active Chat</div>
+          <a href="#" id="sb-ExportDocx" class="sidebar-item" onclick="exportActiveSession('docx'); return false;" style="font-size: 12px; padding: 6px 12px; height: auto; color: var(--tx);">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg> Export Word (.docx)
+          </a>
+          <a href="#" id="sb-ExportPptx" class="sidebar-item" onclick="exportActiveSession('pptx'); return false;" style="font-size: 12px; padding: 6px 12px; height: auto; color: var(--tx);">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg> Export Presentasi (.pptx)
+          </a>
+          <a href="#" id="sb-ExportTxt" class="sidebar-item" onclick="exportActiveSession('txt'); return false;" style="font-size: 12px; padding: 6px 12px; height: auto; color: var(--tx);">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg> Export Notepad (.txt)
+          </a>
+        </div>
+        
+        <a href="#" id="sb-Files" class="sidebar-item" onclick="handleSidebarFeature('Files'); return false;" style="margin-top: 10px;">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg> Files (Downloads)
         </a>
         <a href="#" id="sb-Persona" class="sidebar-item" onclick="handleSidebarFeature('Persona'); return false;">
@@ -1295,17 +1604,16 @@ body.split-layout-active .page {
         <div style="display: flex; align-items: center; gap: 10px;">
           <!-- Mobile Sidebar Toggle -->
           <button id="mobile-sidebar-toggle" onclick="toggleMobileSidebar()" style="display:none;background:var(--sf3);border:1px solid var(--bd);color:var(--tx);border-radius:6px;padding:6px 10px;font-size:11px;cursor:pointer;align-items:center;gap:6px">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-            <span>Accounts</span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+            <span class="mobile-sidebar-toggle-text">Accounts</span>
           </button>
           <div style="width: 8px; height: 8px; border-radius: 50%; background: var(--gn); box-shadow: 0 0 6px var(--gn);"></div>
           <span style="font-weight: 700; font-size: 14px; white-space: nowrap;">AI Assistant Chat</span>
         </div>
         <div id="chat-header-actions" style="display: flex; gap: 8px; align-items: center;">
-          <select id="chat-model-mode" style="background: var(--sf3); border: 1px solid var(--bd); color: var(--tx); border-radius: 6px; padding: 4px 8px; font-size: 11px; cursor: pointer; outline: none;">
-            <option value="auto">Otomatis (System Model)</option>
-            <option value="smart">Smart Version (Flash/Medium)</option>
-            <option value="expert">Expert Version (Claude/Pro)</option>
+          <select id="chat-model-mode" onchange="handleModelModeChange()" style="background: var(--sf3); border: 1px solid var(--bd); color: var(--tx); border-radius: 6px; padding: 4px 8px; font-size: 11px; cursor: pointer; outline: none;">
+            <option value="gemini_pro">Gemini Pro</option>
+            <option value="claude_pro">Claude Pro</option>
           </select>
           <select id="chat-account-select" style="background: var(--sf3); border: 1px solid var(--bd); color: var(--tx); border-radius: 6px; padding: 4px 8px; font-size: 11px; cursor: pointer; outline: none; max-width: 160px; display: none;">
             <option value="auto">Auto-Rotate Accounts</option>
@@ -1317,6 +1625,12 @@ body.split-layout-active .page {
         </div>
       </div>
       
+      <!-- Smart Routing Info Bar -->
+      <div id="smart-routing-info" style="padding: 8px 20px; background: rgba(99, 102, 241, 0.05); border-bottom: 1px solid var(--bd); font-size: 11px; color: var(--mu); display: flex; align-items: center; gap: 6px;">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="color: #818cf8;"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+        <span id="smart-routing-text">Smart routing enabled: Gemini models will be selected automatically based on task difficulty.</span>
+      </div>
+      
       <!-- Chat Messages -->
       <div id="chat-messages" style="flex: 1; overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 16px;">
         <div style="background: var(--sf2); border: 1px solid var(--bd); border-radius: 10px; padding: 12px 16px; font-size: 13px; line-height: 1.5; color: var(--mu);">
@@ -1325,9 +1639,14 @@ body.split-layout-active .page {
         </div>
       </div>
       
+      <!-- Chat Input Toolbar -->
+      <div id="chat-input-toolbar" style="padding: 8px 20px 0 20px; border-top: 1px solid var(--bd); background: var(--sf2); display: flex; gap: 8px;">
+        <button onclick="promptGenerateMedia('image')" title="Generate Image" style="background:var(--sf3);border:1px solid var(--bd);color:var(--tx);padding:4px 10px;border-radius:6px;font-size:11px;cursor:pointer;transition:background 0.2s;">🖼️ Generate Image</button>
+        <button onclick="promptGenerateMedia('video')" title="Generate Video (max 10s)" style="background:var(--sf3);border:1px solid var(--bd);color:var(--tx);padding:4px 10px;border-radius:6px;font-size:11px;cursor:pointer;transition:background 0.2s;">🎬 Generate Video</button>
+      </div>
       <!-- Chat Input -->
-      <div id="chat-input-container" style="padding: 14px 20px; border-top: 1px solid var(--bd); background: var(--sf2); display: flex; gap: 12px; align-items: flex-end;">
-        <textarea id="chat-input" placeholder="Ask a question... (Enter to send, Shift+Enter for newline)" style="flex: 1; background: var(--sf3); border: 1px solid var(--bd); border-radius: 8px; padding: 10px 14px; color: var(--tx); font-size: 13px; resize: none; height: 42px; outline: none; line-height: 1.5; font-family: inherit; overflow: hidden !important;" onkeydown="handleChatInputKey(event)" onkeyup="autoResizeChatInput(this)" oninput="autoResizeChatInput(this)"></textarea>
+      <div id="chat-input-container" style="padding: 10px 20px 14px 20px; background: var(--sf2); display: flex; gap: 12px; align-items: flex-end;">
+        <textarea id="chat-input" placeholder="Ask a question or type /image or /video... (Enter to send, Shift+Enter for newline)" style="flex: 1; background: var(--sf3); border: 1px solid var(--bd); border-radius: 8px; padding: 10px 14px; color: var(--tx); font-size: 13px; resize: none; height: 42px; outline: none; line-height: 1.5; font-family: inherit; overflow: hidden !important;" onkeydown="handleChatInputKey(event)" onkeyup="autoResizeChatInput(this)" oninput="autoResizeChatInput(this)"></textarea>
         <button id="chat-send-btn" onclick="sendChatMessage()" style="background: var(--grad); color: #fff; border: none; border-radius: 8px; height: 42px; padding: 0 20px; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px; box-shadow: 0 4px 12px rgba(99,102,241,0.3); transition: transform 0.1s;">
           <span>Send</span>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="transform: rotate(-45deg); margin-top: -2px;"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
@@ -2949,6 +3268,17 @@ function _userBubbleHTML(txt, time) {
   </div>`;
 }
 function _assistantBubbleHTML(txt, model, email, badge, time, wasDowngrade) {
+  const MODEL_DISPLAY_NAMES = {
+      'gemini-3.5-flash-low':     'Gemini 3.5 Flash (Medium)',
+      'gemini-3-flash-agent':     'Gemini 3.5 Flash (High)',
+      'gemini-3-flash':           'Gemini 3.5 Flash (High)',
+      'gemini-3.1-pro-low':       'Gemini 3.1 Pro (Low)',
+      'gemini-3.1-pro-high':      'Gemini 3.1 Pro (High)',
+      'claude-sonnet-4-6':        'Claude Sonnet 4.6 (Thinking)',
+      'claude-opus-4-6-thinking': 'Claude Opus 4.6 (Thinking)',
+      'gpt-oss-120b-medium':      'GPT-OSS 120B (Medium)'
+  };
+  const displayName = MODEL_DISPLAY_NAMES[model] || model || '?';
   const badgeClass = badge === 'expert' ? 'expert' : 'smart';
   const dgBadge = wasDowngrade ? `<span class="chat-badge downgraded">↓ Downgraded</span>` : '';
   return `<div class="chat-msg-row assistant">
@@ -2956,7 +3286,7 @@ function _assistantBubbleHTML(txt, model, email, badge, time, wasDowngrade) {
     <div class="chat-bubble">${renderMarkdown(txt)}</div>
     <div class="chat-meta">
       <span class="chat-time">${chatTime(time)}</span>
-      <span class="chat-badge ${badgeClass}">${badge === 'expert' ? 'Expert' : 'Smart'} (${model || '?'})</span>
+      <span class="chat-badge ${badgeClass}">Using ${displayName}</span>
       ${dgBadge}
       <span class="chat-badge">${email || '?'}</span>
     </div>
@@ -3080,6 +3410,102 @@ function renderMarkdown(txt) {
   return processedLines.join('\n');
 }
 
+const MODEL_GROUPS = {
+  gemini_pro: {
+    label: "Gemini Pro",
+    models: {
+      light: "gemini-3.5-flash-low",
+      medium: "gemini-3-flash-agent",
+      hard: "gemini-3.1-pro-low",
+      expert: "gemini-3.1-pro-high"
+    }
+  },
+  claude_pro: {
+    label: "Claude Pro",
+    models: {
+      light: "gpt-oss-120b-medium",
+      medium: "claude-sonnet-4-6",
+      hard: "claude-sonnet-4-6",
+      expert: "claude-opus-4-6-thinking"
+    }
+  }
+};
+
+function detectTaskDifficulty(prompt) {
+  const text = prompt.toLowerCase();
+
+  const expertKeywords = [
+    "multi file",
+    "full repo",
+    "architecture",
+    "system design",
+    "refactor besar",
+    "audit seluruh project",
+    "debug menyeluruh",
+    "production grade",
+    "security audit",
+    "analyze all files",
+    "agent workflow"
+  ];
+
+  const hardKeywords = [
+    "debug",
+    "fix bug",
+    "coding",
+    "database",
+    "api",
+    "backend",
+    "frontend",
+    "integrasi",
+    "optimize",
+    "performance",
+    "error",
+    "build failed"
+  ];
+
+  const mediumKeywords = [
+    "buatkan prompt",
+    "jelaskan",
+    "rapihkan",
+    "rewrite",
+    "improve",
+    "component",
+    "ui"
+  ];
+
+  if (expertKeywords.some(k => text.includes(k))) return "expert";
+  if (hardKeywords.some(k => text.includes(k))) return "hard";
+  if (mediumKeywords.some(k => text.includes(k))) return "medium";
+
+  return "light";
+}
+
+function resolveModelByGroup(selectedGroup, prompt) {
+  const difficulty = detectTaskDifficulty(prompt);
+  const group = MODEL_GROUPS[selectedGroup];
+
+  if (!group) {
+    return MODEL_GROUPS.gemini_pro.models.medium;
+  }
+
+  return group.models[difficulty] || group.models.medium;
+}
+
+function handleModelModeChange() {
+  const modeEl = document.getElementById('chat-model-mode');
+  if (!modeEl) return;
+  const val = modeEl.value;
+  const textEl = document.getElementById('smart-routing-text');
+  if (textEl) {
+    if (val === 'gemini_pro') {
+      textEl.textContent = 'Smart routing enabled: Gemini models will be selected automatically based on task difficulty.';
+    } else {
+      textEl.textContent = 'Smart routing enabled: Claude/GPT models will be selected automatically based on task difficulty.';
+    }
+  }
+  localStorage.setItem('ag_selected_model_group', val);
+}
+
 async function sendChatMessage() {
   if (isChatSending) return;
   const inputEl = document.getElementById('chat-input');
@@ -3115,7 +3541,8 @@ async function sendChatMessage() {
   msgsEl.appendChild(loadRow);
   msgsEl.scrollTop = msgsEl.scrollHeight;
 
-  const modelMode = document.getElementById('chat-model-mode').value;
+  const selectedGroup = document.getElementById('chat-model-mode').value;
+  const modelMode = resolveModelByGroup(selectedGroup, txt);
   const selectedAcctId = document.getElementById('chat-account-select').value;
 
   // Quota-aware: find accounts with exhausted quota to skip
@@ -3216,8 +3643,19 @@ async function sendChatMessage() {
       const dgBadge = streamMeta.was_downgrade ? '<span class="chat-badge downgraded">↓ Downgraded</span>' : '';
       const metaEl = assistantRow.querySelector('.chat-meta');
       if (metaEl) {
+        const MODEL_DISPLAY_NAMES = {
+            'gemini-3.5-flash-low':     'Gemini 3.5 Flash (Medium)',
+            'gemini-3-flash-agent':     'Gemini 3.5 Flash (High)',
+            'gemini-3-flash':           'Gemini 3.5 Flash (High)',
+            'gemini-3.1-pro-low':       'Gemini 3.1 Pro (Low)',
+            'gemini-3.1-pro-high':      'Gemini 3.1 Pro (High)',
+            'claude-sonnet-4-6':        'Claude Sonnet 4.6 (Thinking)',
+            'claude-opus-4-6-thinking': 'Claude Opus 4.6 (Thinking)',
+            'gpt-oss-120b-medium':      'GPT-OSS 120B (Medium)'
+        };
+        const displayName = MODEL_DISPLAY_NAMES[streamMeta.model] || streamMeta.model || '?';
         metaEl.innerHTML = `<span class="chat-time">${chatTime()}</span>
-          <span class="chat-badge ${badge}">${streamMeta.is_expert ? 'Expert' : 'Smart'} (${streamMeta.model || '?'})</span>
+          <span class="chat-badge ${badge}">Using ${displayName}</span>
           ${dgBadge}
           <span class="chat-badge">${streamMeta.email || '?'}</span>`;
       }
@@ -3560,10 +3998,19 @@ async function initUserSettings() {
             } else {
                 document.body.classList.remove('light-mode');
             }
-            if (s.default_mode) {
-                const modeEl = document.getElementById('chat-model-mode');
-                if (modeEl) modeEl.value = s.default_mode;
+            const modeEl = document.getElementById('chat-model-mode');
+            if (modeEl) {
+                const storedGroup = localStorage.getItem('ag_selected_model_group');
+                if (storedGroup) {
+                    modeEl.value = storedGroup;
+                } else if (s.default_mode) {
+                    let mappedMode = s.default_mode;
+                    if (mappedMode === 'auto' || mappedMode === 'smart') mappedMode = 'gemini_pro';
+                    if (mappedMode === 'expert') mappedMode = 'claude_pro';
+                    modeEl.value = mappedMode;
+                }
             }
+            handleModelModeChange();
             window._global_user_settings = s;
         }
     } catch(e) { console.warn('Failed to load user settings', e); }
@@ -3606,6 +4053,37 @@ async function sendChatMessage() {
     isChatSending = true;
     document.getElementById('chat-send-btn').disabled = true;
 
+    // Check for Media Generation Commands (Auto-detect intent)
+    const txtLower = txt.toLowerCase();
+    
+    const imgKeywords = ["buatkan gambar", "buat gambar", "bikin gambar", "tolong gambarkan", "generate image", "create an image", "draw a ", "draw an ", "gambarkan", "buatkan ilustrasi"];
+    const isImageIntent = txtLower.startsWith('/image') || imgKeywords.some(k => txtLower.includes(k));
+    
+    if (isImageIntent) {
+        let promptStr = txt;
+        if (txtLower.startsWith('/image ')) promptStr = txt.substring(7).trim();
+        else if (txtLower === '/image') promptStr = "";
+        
+        if (!promptStr) promptStr = prompt("Masukkan deskripsi gambar (contoh: a cute cat):", "a cute cat");
+        if (promptStr) window.generateMedia('image', promptStr);
+        else { isChatSending = false; document.getElementById('chat-send-btn').disabled = false; }
+        return;
+    }
+    
+    const vidKeywords = ["buatkan video", "buat video", "bikin video", "generate video", "create a video", "bikinkan video"];
+    const isVideoIntent = txtLower.startsWith('/video') || vidKeywords.some(k => txtLower.includes(k));
+
+    if (isVideoIntent) {
+        let promptStr = txt;
+        if (txtLower.startsWith('/video ')) promptStr = txt.substring(7).trim();
+        else if (txtLower === '/video') promptStr = "";
+        
+        if (!promptStr) promptStr = prompt("Masukkan deskripsi video max 10 detik (contoh: a dog running):", "a dog running");
+        if (promptStr) window.generateMedia('video', promptStr);
+        else { isChatSending = false; document.getElementById('chat-send-btn').disabled = false; }
+        return;
+    }
+
     const msgsEl = document.getElementById('chat-messages');
     const now = Date.now();
 
@@ -3618,7 +4096,8 @@ async function sendChatMessage() {
     msgsEl.appendChild(loadRow);
     msgsEl.scrollTop = msgsEl.scrollHeight;
 
-    const modelMode = document.getElementById('chat-model-mode').value;
+    const selectedGroup = document.getElementById('chat-model-mode').value;
+    const modelMode = resolveModelByGroup(selectedGroup, txt);
     const accountEl = document.getElementById('chat-account-select');
     const accountId = accountEl ? accountEl.value : 'auto';
 
@@ -3637,11 +4116,24 @@ async function sendChatMessage() {
         loadRow.remove();
 
         if (data.success) {
+            const _MDN = {
+                'gemini-3.5-flash-low':'Gemini 3.5 Flash (Medium)',
+                'gemini-3-flash-agent':'Gemini 3.5 Flash (High)',
+                'gemini-3-flash':'Gemini 3.5 Flash (High)',
+                'gemini-3.1-pro-low':'Gemini 3.1 Pro (Low)',
+                'gemini-3.1-pro-high':'Gemini 3.1 Pro (High)',
+                'claude-sonnet-4-6':'Claude Sonnet 4.6 (Thinking)',
+                'claude-opus-4-6-thinking':'Claude Opus 4.6 (Thinking)',
+                'gpt-oss-120b-medium':'GPT-OSS 120B (Medium)',
+                'gemini-1.5-pro':'Gemini 1.5 Pro',
+                'gemini-1.5-flash':'Gemini 1.5 Flash'
+            };
+            const _dn = _MDN[data.selected_model] || data.selected_model || '?';
             const assistantRow = document.createElement('div');
             assistantRow.className = 'chat-msg-row assistant';
             assistantRow.innerHTML = `<button class="copy-msg-btn" onclick="copyMsgText(this)">📋 Copy</button>
                 <div class="chat-bubble">${renderMarkdown(data.reply)}</div>
-                <div class="chat-meta"><span class="chat-badge expert">${data.difficulty}</span> <span class="chat-badge smart">${data.selected_model}</span></div>`;
+                <div class="chat-meta"><span class="chat-badge expert">${(data.difficulty||'').toUpperCase()}</span> <span class="chat-badge smart">Using ${_dn}</span></div>`;
             msgsEl.appendChild(assistantRow);
             
             let sess = _global_sessions.find(s => s.id === currentSessionId);
@@ -3669,6 +4161,76 @@ async function sendChatMessage() {
         const errRow = document.createElement('div');
         errRow.className = 'chat-msg-row assistant';
         errRow.innerHTML = `<div class="chat-bubble"><span style="color:var(--rd)">⚠️ Network Error: ${e.message}</span></div>`;
+        msgsEl.appendChild(errRow);
+    }
+
+    isChatSending = false;
+    document.getElementById('chat-send-btn').disabled = false;
+    msgsEl.scrollTop = msgsEl.scrollHeight;
+}
+
+window.promptGenerateMedia = function(type) {
+    const promptStr = prompt(`Masukkan deskripsi ${type === 'image' ? 'gambar' : 'video'} yang ingin di-generate:`);
+    if (promptStr) {
+        if (!currentSessionId) window.clearChat(true).then(() => window.generateMedia(type, promptStr));
+        else window.generateMedia(type, promptStr);
+    }
+}
+
+window.generateMedia = async function(type, promptStr) {
+    isChatSending = true;
+    document.getElementById('chat-send-btn').disabled = true;
+    
+    const msgsEl = document.getElementById('chat-messages');
+    const now = Date.now();
+    
+    // User bubble for command
+    msgsEl.insertAdjacentHTML('beforeend', _userBubbleHTML("/" + type + " " + promptStr, now));
+    msgsEl.scrollTop = msgsEl.scrollHeight;
+
+    const loadRow = document.createElement('div');
+    loadRow.className = 'chat-msg-row assistant';
+    loadRow.innerHTML = `<div class="chat-bubble"><div style="display:flex;align-items:center;"><div class="typing-dots"><span></span><span></span><span></span></div><span class="typing-label">Generating ${type}... (this may take a while)</span></div></div>`;
+    msgsEl.appendChild(loadRow);
+    msgsEl.scrollTop = msgsEl.scrollHeight;
+
+    try {
+        const endpoint = type === 'image' ? '/api/ai-agent/generate-image' : '/api/ai-agent/generate-video';
+        const res = await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                session_id: currentSessionId,
+                prompt: promptStr,
+                aspect_ratio: '16:9',
+                duration: '5s'
+            })
+        });
+        const data = await res.json();
+        loadRow.remove();
+
+        const assistantRow = document.createElement('div');
+        assistantRow.className = 'chat-msg-row assistant';
+        
+        if (data.success) {
+            let mediaHtml = '';
+            if (type === 'image') {
+                mediaHtml = `<p>🖼️ <b>Image Generated:</b> ${esc(promptStr)}</p><img src="/api/ai-agent/generate-image/download/${data.file_id}" style="max-width:100%;border-radius:8px;margin-top:8px;box-shadow:0 4px 12px rgba(0,0,0,0.3);" />`;
+            } else {
+                mediaHtml = `<p>🎬 <b>Video Generated:</b> ${esc(promptStr)}</p><video src="${data.download_url}" controls style="max-width:100%;border-radius:8px;margin-top:8px;box-shadow:0 4px 12px rgba(0,0,0,0.3);"></video><br><a href="${data.download_url}" target="_blank" style="color:var(--bl);font-size:11px;text-decoration:underline;">Download Video MP4</a>`;
+            }
+            assistantRow.innerHTML = `<button class="copy-msg-btn" onclick="copyMsgText(this)">📋 Copy</button>
+                <div class="chat-bubble">${mediaHtml}</div>
+                <div class="chat-meta"><span class="chat-badge expert">GENERATOR</span> <span class="chat-badge smart">Using ${type === 'image' ? 'Imagen 3' : 'Veo 2'}</span></div>`;
+        } else {
+            assistantRow.innerHTML = `<div class="chat-bubble"><span style="color:var(--rd)">⚠️ Error: ${esc(data.error || 'Unknown error')}</span></div>`;
+        }
+        msgsEl.appendChild(assistantRow);
+    } catch (e) {
+        loadRow.remove();
+        const errRow = document.createElement('div');
+        errRow.className = 'chat-msg-row assistant';
+        errRow.innerHTML = `<div class="chat-bubble"><span style="color:var(--rd)">⚠️ Network Error: ${esc(e.message)}</span></div>`;
         msgsEl.appendChild(errRow);
     }
 
@@ -3735,8 +4297,8 @@ window.clearChat = async function clearChat(forceNewId = false) {
 }
 
 window.loadSession = async function loadSession(id) {
-    switchToChatView();
     currentSessionId = id;
+    switchToChatView(false);
     const msgsEl = document.getElementById('chat-messages');
     msgsEl.innerHTML = '<div style="text-align:center; color:var(--mu); margin-top:20px;">Loading session...</div>';
     
@@ -3754,12 +4316,25 @@ window.loadSession = async function loadSession(id) {
                     const row = document.createElement('div');
                     row.className = 'chat-msg-row assistant';
                     const badgeClass = m.difficulty === 'expert' || m.difficulty === 'hard' ? 'expert' : 'smart';
+                    const _MDN2 = {
+                        'gemini-3.5-flash-low':'Gemini 3.5 Flash (Medium)',
+                        'gemini-3-flash-agent':'Gemini 3.5 Flash (High)',
+                        'gemini-3-flash':'Gemini 3.5 Flash (High)',
+                        'gemini-3.1-pro-low':'Gemini 3.1 Pro (Low)',
+                        'gemini-3.1-pro-high':'Gemini 3.1 Pro (High)',
+                        'claude-sonnet-4-6':'Claude Sonnet 4.6 (Thinking)',
+                        'claude-opus-4-6-thinking':'Claude Opus 4.6 (Thinking)',
+                        'gpt-oss-120b-medium':'GPT-OSS 120B (Medium)',
+                        'gemini-1.5-pro':'Gemini 1.5 Pro',
+                        'gemini-1.5-flash':'Gemini 1.5 Flash'
+                    };
+                    const _dn2 = _MDN2[m.model] || m.model || '?';
                     row.innerHTML = `<button class="copy-msg-btn" onclick="copyMsgText(this)">📋 Copy</button>
                         <div class="chat-bubble">${renderMarkdown(m.content)}</div>
                         <div class="chat-meta">
                             <span class="chat-time">${chatTime(t)}</span>
-                            <span class="chat-badge ${badgeClass}">${badgeClass.toUpperCase()} (${m.model || '?'})</span>
-                            <span class="chat-badge">${m.difficulty || ''}</span>
+                            <span class="chat-badge ${badgeClass}">Using ${_dn2}</span>
+                            <span class="chat-badge">${(m.difficulty||'').toUpperCase()}</span>
                         </div>`;
                     msgsEl.appendChild(row);
                 }
@@ -3948,15 +4523,19 @@ window.confirmDeleteFile = function(btn, fileId) {
     }
 }
 
-window.switchToChatView = function switchToChatView() {
+window.switchToChatView = function switchToChatView(loadMessages = true) {
     const inputCont = document.getElementById('chat-input-container');
     if (inputCont) inputCont.style.display = 'flex';
     const headerActions = document.getElementById('chat-header-actions');
     if (headerActions) headerActions.style.display = 'flex';
     const sidebarItems = document.querySelectorAll('.sidebar-item');
     sidebarItems.forEach(item => item.classList.remove('active'));
-    const sessionSb = document.getElementById('sb-Session');
+    const sessionSb = document.getElementById('sb-ActiveSession');
     if (sessionSb) sessionSb.classList.add('active');
+    
+    if (loadMessages && currentSessionId) {
+        loadSession(currentSessionId);
+    }
 }
 
 window.handleSidebarFeature = function handleSidebarFeature(featureName) {
@@ -4013,39 +4592,75 @@ window.handleSidebarFeature = function handleSidebarFeature(featureName) {
         fetch('/api/ai-agent/files').then(r=>r.json()).then(res => {
             if(res.success) {
                 let listHtml = '';
+                
                 if(res.files.length === 0) {
-                    listHtml = '<div style="color:var(--mu);text-align:center;margin-top:20px;">No files available.</div>';
+                    listHtml = `
+                    <div style="text-align:center; color:var(--mu); padding: 40px; background:var(--sf); border:1px solid var(--bd); border-radius:12px; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);">
+                        <div style="font-size:32px; margin-bottom:12px;">📂</div>
+                        <div style="font-weight:600; margin-bottom:6px;">No generated files yet.</div>
+                        <div style="font-size:12px;">Files created by the AI will appear here, organized by chat session.</div>
+                    </div>`;
                 } else {
-                    listHtml = '<div style="padding:0 10px;">' + res.files.map(f => `<div style="padding:12px; background:var(--sf2); border:1px solid var(--bd); border-radius:8px; margin-bottom:10px; display:flex; justify-content:space-between; align-items:center;">
-                        <div><b>${f.filename}</b> <span style="color:var(--mu);font-size:11px;">(${f.size} bytes)</span></div>
-                        <div style="display:flex; gap:16px; align-items:center;">
-                            <a href="${f.download_url}" style="color:var(--gn); font-weight:600; text-decoration:none;">Download</a>
-                            <button onclick="confirmDeleteFile(this, '${f.id}')" style="background:none; border:none; color:#ef4444; font-weight:600; cursor:pointer; font-family:inherit; font-size:inherit; padding:0; transition: opacity 0.2s;" onmouseover="this.style.opacity=0.8" onmouseout="this.style.opacity=1">Hapus</button>
-                        </div>
-                    </div>`).join('') + '</div>';
+                    let sessionsMap = {};
+                    res.files.forEach(f => {
+                        if(!sessionsMap[f.session_id]) {
+                            sessionsMap[f.session_id] = { title: f.session_title || 'Chat Session', files: [], totalSize: 0, updatedAt: f.created_at };
+                        }
+                        sessionsMap[f.session_id].files.push(f);
+                        sessionsMap[f.session_id].totalSize += f.size;
+                    });
+                    
+                    listHtml = Object.keys(sessionsMap).map(sId => {
+                        const s = sessionsMap[sId];
+                        const sz = (s.totalSize / 1024 / 1024).toFixed(2) + ' MB';
+                        const fileListHtml = s.files.map(f => {
+                            const date = new Date(f.created_at + 'Z').toLocaleString('id-ID', {day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'});
+                            return `
+                            <div style="display:flex; justify-content:space-between; align-items:center; padding:12px 16px; background:var(--sf2); border:1px solid var(--bd); border-radius:8px; margin-bottom:10px;">
+                                <div style="display:flex; flex-direction:column; gap:6px;">
+                                    <b style="font-size:13px; color:var(--tx);">${f.filename}</b>
+                                    <span style="font-size:11px; color:var(--mu);">${f.file_type.toUpperCase()} • ${f.folder} • ${(f.size / 1024).toFixed(1)} KB • ${date}</span>
+                                </div>
+                                <div style="display:flex; gap:16px; align-items:center;">
+                                    <a href="${f.download_url}" style="color:var(--gn); font-weight:600; font-size:12px; text-decoration:none;">Download</a>
+                                    <button onclick="confirmDeleteFile(this, '${f.id}')" style="background:none; border:none; color:#ef4444; font-weight:600; font-size:12px; cursor:pointer; padding:0;">Hapus</button>
+                                </div>
+                            </div>
+                            `;
+                        }).join('');
+
+                        return `
+                        <div class="session-folder-card" style="background:var(--sf); border:1px solid var(--bd); border-radius:12px; overflow:hidden; margin-bottom:20px; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);">
+                            <div onclick="this.nextElementSibling.style.display = this.nextElementSibling.style.display === 'none' ? 'block' : 'none';" style="padding:16px 20px; cursor:pointer; display:flex; justify-content:space-between; align-items:center; background:var(--sf2); border-bottom:1px solid var(--bd); transition:background 0.2s;" onmouseover="this.style.background='var(--sf)'" onmouseout="this.style.background='var(--sf2)'">
+                                <div style="display:flex; align-items:center; gap:16px;">
+                                    <div style="font-size:28px;">📁</div>
+                                    <div>
+                                        <div style="font-weight:700; font-size:14px; color:var(--tx); margin-bottom:6px;">Session: ${s.title}</div>
+                                        <div style="font-size:11.5px; color:var(--mu); display:flex; gap:16px;">
+                                            <span>Files: ${s.files.length}</span>
+                                            <span>Size: ${sz}</span>
+                                        </div>
+                                    </div>
+                                </div>
+                                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--mu);"><polyline points="6 9 12 15 18 9"/></svg>
+                            </div>
+                            <div style="display:none; padding:16px; background:var(--sf);">
+                                ${fileListHtml}
+                            </div>
+                        </div>`;
+                    }).join('');
                 }
+                
                 msgsEl.innerHTML = `
                 <div style="align-self: flex-start; margin: 0 auto; width: 100%; max-width: 800px; padding: 24px 20px; display: flex; flex-direction: column; gap: 24px; box-sizing: border-box;">
                     <div style="margin-bottom: 8px; border-bottom: 1px solid var(--bd); padding-bottom: 16px;">
                         <h2 style="font-size: 20px; font-weight: 700; color: var(--tx); margin: 0 0 6px 0; display: flex; align-items: center; gap: 10px;">
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
-                            Ekspor & Berkas Unduhan
+                            Files & Downloads
                         </h2>
-                        <p style="font-size: 13px; color: var(--mu); margin: 0;">Unduh dokumen hasil ekspor obrolan aktif Anda atau berkas transkrip audio.</p>
+                        <p style="font-size: 13px; color: var(--mu); margin: 0;">File hasil generate AI tersimpan otomatis berdasarkan session chat.</p>
                     </div>
-                    <div style="background:var(--sf); border:1px solid var(--bd); border-radius:12px; padding:20px; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);">
-                        <div style="padding:16px; border-bottom:1px solid var(--bd); margin-bottom:16px; background:var(--sf2); border-radius:8px; display:flex; gap:10px; align-items:center; justify-content:space-between; flex-wrap: wrap;">
-                            <div>
-                                <div style="font-weight:600;font-size:13px;color:var(--tx);">Ekspor Sesi Obrolan Aktif</div>
-                                <div style="font-size:11px;color:var(--mu);">Simpan obrolan ini ke komputer Anda</div>
-                            </div>
-                            <div style="display:flex;gap:8px;">
-                                <button onclick="exportActiveSession('docx')" style="padding:8px 16px; background:var(--gn); color:#fff; border:none; border-radius:6px; font-size:12px; font-weight:600; cursor:pointer;">Ekspor Word (.docx)</button>
-                                <button onclick="exportActiveSession('txt')" style="padding:8px 16px; background:var(--bl); color:#fff; border:none; border-radius:6px; font-size:12px; font-weight:600; cursor:pointer;">Ekspor Notepad (.txt)</button>
-                            </div>
-                        </div>
-                        ${listHtml}
-                    </div>
+                    ${listHtml}
                 </div>`;
             }
         });
@@ -4119,8 +4734,8 @@ window.handleSidebarFeature = function handleSidebarFeature(featureName) {
                             <div>
                                 <label style="display: block; font-weight: 600; font-size: 12px; color: var(--tx); margin-bottom: 6px; text-transform: uppercase; letter-spacing: 0.5px;">Default AI Mode</label>
                                 <select id="set-mode" style="width: 100%; padding: 10px 12px; background: var(--sf2); border: 1px solid var(--bd); border-radius: 8px; color: var(--tx); font-size: 13.5px; outline: none;">
-                                    <option value="auto" ${s.default_mode==='auto'?'selected':''}>Auto Mode (Intelligent routing)</option>
-                                    <option value="expert" ${s.default_mode==='expert'?'selected':''}>Expert Mode (Always Pro model)</option>
+                                    <option value="gemini_pro" ${s.default_mode==='gemini_pro'?'selected':''}>Gemini Pro</option>
+                                    <option value="claude_pro" ${s.default_mode==='claude_pro'?'selected':''}>Claude Pro</option>
                                 </select>
                             </div>
                             
@@ -4557,7 +5172,7 @@ def _ag_fetch_models_quota(token: str):
                     if diff > 0:
                         # Convert to an ISO string relative to the PC's local clock
                         corrected_ts = time.time() + diff
-                        final_reset = datetime.utcfromtimestamp(corrected_ts).strftime("%Y-%m-%dT%H:%M:%SZ")
+                        final_reset = datetime.fromtimestamp(corrected_ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
                 except Exception:
                     pass
 
@@ -4675,6 +5290,8 @@ def session_list_folders():
                 info["mode"]  = data.get("mode", "")
                 info["id"]    = data.get("id", "")
                 info["healthy"] = data.get("healthy", True)
+                info["enabled"] = data.get("enabled", True)
+                info["quotas"] = data.get("quotas", {})
             except Exception:
                 pass
         result.append(info)
@@ -4799,7 +5416,7 @@ def api_oauth_refresh():
 def session_refresh_by_id():
     """Frontend pages.py uses this to trigger an auto-refresh for a specific session ID."""
     if request.method == "POST":
-        data = request.json or {}
+        data = request.get_json(silent=True) or {}
         acct_id = data.get("id") or request.args.get("id")
     else:
         acct_id = request.args.get("id")
@@ -4837,20 +5454,115 @@ def session_refresh_by_id():
         return jsonify({"error": str(e)}), 502
         
     if "error" in td:
+        acct_data["healthy"] = False
+        with _session_lock:
+            _session_upsert(acct_data)
         return jsonify({"error": td.get("error_description", td["error"])}), 401
         
     # Update account in memory and save
-    acct_data["val"] = td.get("access_token")
+    new_token = td.get("access_token")
+    acct_data["val"] = new_token
+    acct_data["access_token"] = new_token
     if td.get("refresh_token"):
         acct_data["refreshToken"] = td.get("refresh_token")
+        acct_data["refresh_token"] = td.get("refresh_token")
     acct_data["expiresAt"] = int(time.time() * 1000) + ((td.get("expires_in", 3600) - 60) * 1000)
     acct_data["healthy"] = True
+    try:
+        _, quotas, _ = _ag_fetch_models_quota(new_token)
+        if quotas:
+            acct_data["quotas"] = quotas
+    except Exception:
+        pass
     
     # Save safely
     with _session_lock:
         _session_upsert(acct_data)
     
     return jsonify({"success": True, "ok": True})
+
+@app.route("/api/session/toggle", methods=["POST"])
+def session_toggle():
+    acct_id = request.args.get("id") or (request.json.get("id") if request.json else None)
+    if not acct_id:
+        return jsonify({"error": "id required"}), 400
+    folder = _find_session_dir(acct_id)
+    if not folder or not (folder / "account.json").exists():
+        return jsonify({"error": "session not found"}), 404
+    try:
+        f = folder / "account.json"
+        data = json.loads(f.read_text(encoding="utf-8"))
+        data["enabled"] = not data.get("enabled", True)
+        f.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        return jsonify({"success": True, "enabled": data["enabled"]})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+@app.route("/api/session/clear", methods=["POST"])
+def session_clear_all():
+    """Hapus semua folder session di folder auth."""
+    count = 0
+    with _session_lock:
+        for d in _session_dirs():
+            shutil.rmtree(d, ignore_errors=True)
+            count += 1
+    return jsonify({"ok": True, "count": count})
+
+@app.route("/api/session/refresh_all", methods=["POST"])
+def session_refresh_all():
+    """Trigger refresh untuk semua session yang ada."""
+    results = []
+    for d in _session_dirs():
+        f = d / "account.json"
+        if f.exists():
+            try:
+                acct_data = json.loads(f.read_text(encoding="utf-8"))
+                acct_id = acct_data.get("id")
+                if not acct_id:
+                    continue
+                refresh_token = acct_data.get("refreshToken") or acct_data.get("refresh_token")
+                if not refresh_token:
+                    results.append({"id": acct_id, "email": acct_data.get("email"), "status": "error", "error": "No refresh token"})
+                    continue
+                
+                client_id = ENV_CLIENT_ID or AG_CLIENT_ID
+                client_secret = ENV_CLIENT_SECRET or AG_CLIENT_SECRET
+                
+                tr = requests.post("https://oauth2.googleapis.com/token", data={
+                    "grant_type": "refresh_token",
+                    "refresh_token": refresh_token,
+                    "client_id": client_id,
+                    "client_secret": client_secret,
+                }, timeout=15)
+                td = tr.json()
+                
+                if "error" in td:
+                    acct_data["healthy"] = False
+                    with _session_lock:
+                        _session_upsert(acct_data)
+                    results.append({"id": acct_id, "email": acct_data.get("email"), "status": "error", "error": td.get("error_description", td["error"])})
+                else:
+                    new_token = td.get("access_token")
+                    acct_data["val"] = new_token
+                    acct_data["access_token"] = new_token
+                    if td.get("refresh_token"):
+                        acct_data["refreshToken"] = td.get("refresh_token")
+                        acct_data["refresh_token"] = td.get("refresh_token")
+                    acct_data["expiresAt"] = int(time.time() * 1000) + ((td.get("expires_in", 3600) - 60) * 1000)
+                    acct_data["healthy"] = True
+                    try:
+                        _, quotas, _ = _ag_fetch_models_quota(new_token)
+                        if quotas:
+                            acct_data["quotas"] = quotas
+                    except Exception:
+                        pass
+                    with _session_lock:
+                        _session_upsert(acct_data)
+                    results.append({"id": acct_id, "email": acct_data.get("email"), "status": "success"})
+            except Exception as e:
+                results.append({"folder": d.name, "status": "error", "error": str(e)})
+    return jsonify({"ok": True, "results": results})
+
 
 @app.route("/api/userinfo", methods=["POST"])
 def api_userinfo():
@@ -4889,6 +5601,15 @@ def api_models():
             models, quotas, status = _ag_fetch_models_quota(val)
             if models is None:
                 return jsonify({"error": {"message": f"Antigravity API error (HTTP {status})"}}), status
+            if acct_id and folder and (folder / "account.json").exists():
+                try:
+                    acct_data = json.loads((folder / "account.json").read_text(encoding="utf-8"))
+                    acct_data["quotas"] = quotas
+                    acct_data["healthy"] = True
+                    with _session_lock:
+                        _session_upsert(acct_data)
+                except Exception:
+                    pass
             # ── Log refresh ke terminal ──────────────────────────────
             if is_poll:
                 label = email_hint or "unknown"
@@ -4929,6 +5650,17 @@ def api_quota():
             _, quotas, status = _ag_fetch_models_quota(val)
             if quotas is None:
                 return jsonify({"status": status, "quota": {}})
+            if acct_id:
+                folder = _find_session_dir(acct_id)
+                if folder and (folder / "account.json").exists():
+                    try:
+                        acct_data = json.loads((folder / "account.json").read_text(encoding="utf-8"))
+                        acct_data["quotas"] = quotas
+                        acct_data["healthy"] = True
+                        with _session_lock:
+                            _session_upsert(acct_data)
+                    except Exception:
+                        pass
             q = quotas.get(model, {})
             return jsonify({"status": 200, "quota": q})
         else:
@@ -5049,18 +5781,8 @@ def api_chat():
     if not prompt:
         return jsonify({"error": "Prompt is required"}), 400
 
-    # Determine model type
-    smart_keywords = ["code", "function", "python", "javascript", "html", "css", "bug", "error",
-                      "refactor", "class", "method", "database", "query", "create", "implement", "explain"]
-    is_expert = False
-    if model_mode == "expert":
-        is_expert = True
-    elif model_mode == "smart":
-        is_expert = False
-    else:
-        prompt_lower = prompt.lower()
-        if len(prompt) > 300 or any(kw in prompt_lower for kw in smart_keywords):
-            is_expert = True
+    # model_mode is now either a specific model ID (from smart frontend resolver)
+    # or a legacy value (auto/smart/expert) for backward compat
 
     accts = _session_load()
     accts = [a for a in accts if a.get("enabled", True) is not False]
@@ -5113,6 +5835,7 @@ def api_chat():
             cc_target = target_model
             if target_model == "gemini-1.5-pro": cc_target = "gemini-3.1-pro-high"
             if target_model == "gemini-1.5-flash": cc_target = "gemini-3-flash"
+            if target_model == "gemini-3-flash-agent": cc_target = "gemini-3-flash"
 
             body = {"project": project_id, "model": cc_target, "request": {"contents": formatted_contents}}
             r = requests.post("https://cloudcode-pa.googleapis.com/v1internal:generateContent",
@@ -5144,13 +5867,28 @@ def api_chat():
             except: pass
             return None, r.status_code, err_msg
 
-    def _get_models(acct_mode, expert):
-        """Return list of models to try (cascading fallback)."""
+    def _get_models(acct_mode, mm):
+        """Return list of models to try (cascading fallback).
+        mm can be a specific model ID or legacy auto/smart/expert."""
+        _GEMINI_FAMILY = ["gemini-3.1-pro-high", "gemini-3.1-pro-low", "gemini-3-flash-agent", "gemini-3.5-flash-low"]
+        _CLAUDE_FAMILY = ["claude-opus-4-6-thinking", "claude-sonnet-4-6", "gpt-oss-120b-medium"]
+        _ALL_SPECIFIC = _GEMINI_FAMILY + _CLAUDE_FAMILY
+
+        if mm in _ALL_SPECIFIC:
+            # Specific model requested → put it first, then rest of its family as fallback
+            if acct_mode in ("oauth", "token"):
+                family = _GEMINI_FAMILY if mm in _GEMINI_FAMILY else _CLAUDE_FAMILY
+                return [mm] + [m for m in family if m != mm]
+            else:
+                return ["gemini-1.5-pro", "gemini-1.5-flash"]
+
+        # Legacy fallback (auto/smart/expert)
+        expert = (mm == "expert")
         if acct_mode in ("oauth", "token"):
             if expert:
                 return ["gemini-3.1-pro-high", "claude-sonnet-4-6"]
             else:
-                return ["gemini-3-flash", "gemini-3.1-pro-low"]
+                return ["gemini-3-flash-agent", "gemini-3.1-pro-low"]
         else:
             if expert:
                 return ["gemini-1.5-pro", "gemini-1.5-flash"]
@@ -5179,7 +5917,9 @@ def api_chat():
                         }, timeout=15)
                         td = tr.json()
                         if "access_token" in td:
-                            acct["val"] = td["access_token"]; acct_val = td["access_token"]
+                            acct["val"] = td["access_token"]
+                            acct["access_token"] = td["access_token"]
+                            acct_val = td["access_token"]
                             if "refresh_token" in td:
                                 acct["refreshToken"] = td["refresh_token"]
                                 acct["refresh_token"] = td["refresh_token"]
@@ -5196,8 +5936,9 @@ def api_chat():
                         continue
 
         # Cascading model fallback
-        models_to_try = _get_models(acct_mode, is_expert)
+        models_to_try = _get_models(acct_mode, model_mode)
         original_model = models_to_try[0]
+        is_expert = original_model in ("gemini-3.1-pro-high", "claude-opus-4-6-thinking")
 
         for target_model in models_to_try:
             try:
@@ -5259,9 +6000,7 @@ def api_chat_stream():
     if not prompt:
         return jsonify({"error": "Prompt is required"}), 400
 
-    smart_keywords = ["code", "function", "python", "javascript", "html", "css", "bug", "error",
-                      "refactor", "class", "method", "database", "query", "create", "implement", "explain"]
-    is_expert = model_mode == "expert" or (model_mode == "auto" and (len(prompt) > 300 or any(kw in prompt.lower() for kw in smart_keywords)))
+    # model_mode is now a specific model ID or legacy auto/smart/expert
 
     accts = _session_load()
     accts = [a for a in accts if a.get("enabled", True) is not False]
@@ -5320,13 +6059,26 @@ def api_chat_stream():
                                 acct["healthy"] = True; _session_upsert(acct)
                         except: pass
 
-            models = []
-            if acct_mode in ("oauth", "token"):
-                models = ["gemini-3.1-pro-high", "claude-sonnet-4-6"] if is_expert else ["gemini-3-flash", "gemini-3.1-pro-low"]
+            # Build model fallback list using same logic as /api/chat
+            _GEMINI_FAMILY = ["gemini-3.1-pro-high", "gemini-3.1-pro-low", "gemini-3-flash-agent", "gemini-3.5-flash-low"]
+            _CLAUDE_FAMILY = ["claude-opus-4-6-thinking", "claude-sonnet-4-6", "gpt-oss-120b-medium"]
+            _ALL_SPECIFIC = _GEMINI_FAMILY + _CLAUDE_FAMILY
+
+            if model_mode in _ALL_SPECIFIC:
+                if acct_mode in ("oauth", "token"):
+                    family = _GEMINI_FAMILY if model_mode in _GEMINI_FAMILY else _CLAUDE_FAMILY
+                    models = [model_mode] + [m for m in family if m != model_mode]
+                else:
+                    models = ["gemini-1.5-pro", "gemini-1.5-flash"]
             else:
-                models = ["gemini-1.5-pro", "gemini-1.5-flash"] if is_expert else ["gemini-1.5-flash"]
+                _expert = (model_mode == "expert")
+                if acct_mode in ("oauth", "token"):
+                    models = ["gemini-3.1-pro-high", "claude-sonnet-4-6"] if _expert else ["gemini-3-flash-agent", "gemini-3.1-pro-low"]
+                else:
+                    models = ["gemini-1.5-pro", "gemini-1.5-flash"] if _expert else ["gemini-1.5-flash"]
 
             original_model = models[0]
+            is_expert = original_model in ("gemini-3.1-pro-high", "claude-opus-4-6-thinking")
             for target_model in models:
                 try:
                     if acct_mode in ("oauth", "token"):
@@ -5340,9 +6092,12 @@ def api_chat_stream():
                         cc_target = target_model
                         if target_model == "gemini-1.5-pro": cc_target = "gemini-3.1-pro-high"
                         if target_model == "gemini-1.5-flash": cc_target = "gemini-3-flash"
+                        if target_model == "gemini-3-flash-agent": cc_target = "gemini-3-flash"
 
                         body = {"project": project_id, "model": cc_target, "request": {"contents": formatted_contents}}
-                        r = requests.post("https://cloudcode-pa.googleapis.com/v1internal:generateContent",
+                        # Real SSE streaming via streamGenerateContent with alt=sse
+                        r = requests.post("https://cloudcode-pa.googleapis.com/v1internal:streamGenerateContent",
+                            params={"alt": "sse"},
                             headers={
                                 "Authorization": f"Bearer {acct_val}", 
                                 "Content-Type": "application/json",
@@ -5351,20 +6106,21 @@ def api_chat_stream():
                                 "X-Client-Name": "antigravity",
                                 "X-Client-Version": "1.107.0"
                             },
-                            json=body, timeout=60, stream=False)
+                            json=body, timeout=60, stream=True)
 
                         if r.status_code == 200:
-                            rj = r.json()
-                            resp = rj.get("response", rj)
-                            text = ""
-                            try: text = resp["candidates"][0]["content"]["parts"][0]["text"]
-                            except: text = str(resp)
-
-                            # Simulate streaming by chunking the response
-                            chunk_size = 8
-                            for i in range(0, len(text), chunk_size):
-                                chunk = text[i:i+chunk_size]
-                                yield f"data: {json.dumps({'type':'token','text':chunk})}\n\n"
+                            full_text = ""
+                            for line in r.iter_lines(decode_unicode=True):
+                                if line and line.startswith("data: "):
+                                    try:
+                                        chunk_data = json.loads(line[6:])
+                                        resp = chunk_data.get("response", {})
+                                        text = resp.get("candidates", [{}])[0].get("content", {}).get("parts", [{}])[0].get("text", "")
+                                        if text:
+                                            full_text += text
+                                            yield f"data: {json.dumps({'type':'token','text':text})}\n\n"
+                                    except:
+                                        pass
 
                             was_dg = target_model != original_model
                             yield f"data: {json.dumps({'type':'meta','model':target_model,'email':acct_email,'is_expert':is_expert and not was_dg,'was_downgrade':was_dg})}\n\n"
@@ -5494,6 +6250,10 @@ def auth_register():
 @app.route("/auth/login", methods=["GET","POST"])
 def auth_login():
     if request.method == "POST":
+        # Rate limit
+        if _rate_limit_login(request.remote_addr):
+            return jsonify({"error": "Too many login attempts. Please try again in 1 minute."}), 429
+            
         d = request.json or {}
         login_val = d.get("login","").strip()
         password = d.get("password","").strip()
@@ -5522,7 +6282,7 @@ def auth_login():
         conn.execute("UPDATE users SET last_login=datetime('now') WHERE id=?", (row[0],))
         conn.commit(); conn.close()
         resp = jsonify({"ok":True,"redirect":"/dashboard"})
-        resp.set_cookie("ag_session", token, max_age=30*86400, httponly=True, samesite="Lax")
+        resp.set_cookie("ag_session", token, max_age=30*86400, httponly=True, samesite="Lax", secure=request.is_secure)
         return resp
     _ts_key = "1x00000000000000000000AA" if any(x in request.host for x in ["localhost", "127.0.0.1", "192.168.", "10."]) else TURNSTILE_SITE_KEY
     _html = AUTH_HTML.replace("{{MODE}}", "login").replace("{{TURNSTILE_KEY}}", _ts_key)
@@ -5531,6 +6291,10 @@ def auth_login():
 @app.route("/auth/forgot", methods=["GET","POST"])
 def auth_forgot():
     if request.method == "POST":
+        # Rate limit
+        if _rate_limit_forgot(request.remote_addr):
+            return jsonify({"error": "Too many reset requests. Please try again in 1 minute."}), 429
+            
         d = request.json or {}
         email = d.get("email","").strip().lower()
         if not email:
@@ -5563,8 +6327,12 @@ def auth_forgot():
         if sent:
             return jsonify({"ok":True,"message":"Reset link sent to your email. Check your inbox."})
         else:
-            # Worker not configured — show token directly for development
-            return jsonify({"ok":True,"message":f"Email worker not configured. Reset link: {reset_url}","dev_url":reset_url})
+            # Worker not configured — check if local host or development mode
+            is_local = any(x in request.host for x in ["localhost", "127.0.0.1", "192.168.", "10."])
+            if is_local:
+                return jsonify({"ok":True,"message":f"Email worker not configured/failed. Reset link (DEV ONLY): {reset_url}","dev_url":reset_url})
+            else:
+                return jsonify({"error": "Failed to send password reset email. Please contact support."}), 500
     _ts_key = "1x00000000000000000000AA" if any(x in request.host for x in ["localhost", "127.0.0.1", "192.168.", "10."]) else TURNSTILE_SITE_KEY
     return AUTH_HTML.replace("{{MODE}}", "forgot").replace("{{TURNSTILE_KEY}}", _ts_key)
 
@@ -5605,6 +6373,10 @@ def auth_reset():
 @app.route("/auth/verify", methods=["GET", "POST"])
 def auth_verify():
     if request.method == "POST":
+        # Rate limit
+        if _rate_limit_verify(request.remote_addr):
+            return jsonify({"error": "Too many verification attempts. Please try again in 1 minute."}), 429
+            
         d = request.json or {}
         email = d.get("email","").strip().lower()
         otp = d.get("otp","").strip()
@@ -5627,15 +6399,15 @@ def auth_verify():
         
         if not otp_row:
             conn.close()
-            return jsonify({"error": "Verifikasi gagal, silakan tanya admin."}), 400
+            return jsonify({"error": "Kode OTP tidak valid atau telah kedaluwarsa."}), 400
             
         if otp_row[0] != otp:
             conn.close()
-            return jsonify({"error": "Verifikasi gagal, silakan tanya admin."}), 400
+            return jsonify({"error": "Kode OTP tidak valid."}), 400
             
         if datetime.fromisoformat(otp_row[1]) < datetime.now(timezone.utc).replace(tzinfo=None):
             conn.close()
-            return jsonify({"error": "Verifikasi gagal, silakan tanya admin."}), 400
+            return jsonify({"error": "Kode OTP telah kedaluwarsa. Silakan minta kode baru."}), 400
             
         # Success!
         conn.execute("UPDATE users SET verified=1 WHERE id=?", (uid,))
@@ -5646,7 +6418,7 @@ def auth_verify():
         conn.close()
         
         resp = jsonify({"ok": True, "redirect": "/dashboard", "message": "Email verified successfully!"})
-        resp.set_cookie("ag_session", token, max_age=30*86400, httponly=True, samesite="Lax")
+        resp.set_cookie("ag_session", token, max_age=30*86400, httponly=True, samesite="Lax", secure=request.is_secure)
         return resp
         
     # GET
@@ -5770,8 +6542,8 @@ def api_admin_users():
 @app.route("/api/admin/users/<int:user_id>", methods=["PUT", "DELETE"])
 @admin_required
 def api_admin_users_action(user_id):
-    if user_id == 1:
-        return jsonify({"success": False, "error": "Cannot modify superadmin"}), 400
+    if user_id == 1 and request.method == "DELETE":
+        return jsonify({"success": False, "error": "Cannot delete superadmin"}), 400
     conn = _db()
     if request.method == "DELETE":
         conn.execute("DELETE FROM users WHERE id=?", (user_id,))
@@ -5786,6 +6558,10 @@ def api_admin_users_action(user_id):
         role = data.get("role", "user")
         verified = data.get("verified")
         password = data.get("password", "")
+        
+        if user_id == 1:
+            role = "admin"
+            verified = 1
         
         updates = ["first_name=?", "last_name=?", "tier=?", "role=?"]
         params = [first_name, last_name, tier, role]
@@ -5835,6 +6611,9 @@ import subprocess, threading
 _tunnel_process = None
 _tunnel_url = None
 _tunnel_log = []
+_tunnel_requested_subdomain = None
+_tunnel_started_at = None
+_tunnel_error = None
 
 # ── Traffic Analytics (in-memory store) ──────────────────────────
 import collections, datetime as _dt
@@ -5902,65 +6681,304 @@ def _audit_log(user_id, username, action, detail=""):
         pass
 
 def _tunnel_reader(proc):
-    """Read localtunnel output in background to capture the public URL."""
-    global _tunnel_url
+    """Read cloudflared output in background to capture the Quick Tunnel URL."""
+    global _tunnel_url, _tunnel_error
     for line in iter(proc.stdout.readline, ''):
         line = line.strip()
         _tunnel_log.append(line)
         if len(_tunnel_log) > 50: _tunnel_log.pop(0)
-        # Look for public URL in output
-        if 'your url is:' in line or 'https://' in line:
+        
+        line_lower = line.lower()
+        if 'trycloudflare.com' in line_lower:
             import re
-            m = re.search(r'(https?://\S+)', line)
-            if m: _tunnel_url = m.group(1)
+            m = re.search(r'(https?://[a-zA-Z0-9\-\.]+\.trycloudflare\.com)', line)
+            if m:
+                _tunnel_url = m.group(1).strip().rstrip('/')
+                _tunnel_error = None
+        
+        if 'connection established' in line_lower or 'registered' in line_lower:
+            _tunnel_error = None
+            
+        if 'invalid token' in line_lower or 'failed to parse token' in line_lower:
+            _tunnel_error = "Invalid Cloudflare Tunnel token."
+            
+        if 'failed to create new connection' in line_lower:
+            _tunnel_error = "Failed to create new connection. Check internet or token."
 
-@app.route("/api/admin/tunnel/start", methods=["POST"])
-@admin_required
-def api_tunnel_start():
-    global _tunnel_process, _tunnel_url, _tunnel_log
-    if _tunnel_process and _tunnel_process.poll() is None:
-        return jsonify({"error": "Tunnel already running", "url": _tunnel_url}), 409
+def _update_env_file(key, value):
+    from pathlib import Path
+    env_path = Path(__file__).parent / ".env"
+    lines = []
+    if env_path.exists():
+        try:
+            lines = env_path.read_text(encoding="utf-8").splitlines()
+        except Exception:
+            pass
+    
+    found = False
+    for i, line in enumerate(lines):
+        if line.strip().startswith(f"{key}="):
+            lines[i] = f"{key}={value}"
+            found = True
+            break
+    if not found:
+        lines.append(f"{key}={value}")
+    
+    try:
+        env_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    except Exception:
+        pass
 
-    d = request.json or {}
-    subdomain = d.get("subdomain", "").strip()
-
-    cmd = ["npx.cmd" if os.name == "nt" else "npx", "localtunnel", "--port", str(PORT)]
-    if subdomain: cmd += ["--subdomain", subdomain]
-
+def _stop_tunnel():
+    """Forcefully stop the Cloudflare Tunnel process and clean up child processes."""
+    global _tunnel_process, _tunnel_url, _tunnel_requested_subdomain, _tunnel_started_at, _tunnel_error
+    if _tunnel_process:
+        print("  [Tunnel] Terminating Cloudflare Tunnel process...")
+        try:
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(_tunnel_process.pid)],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            else:
+                _tunnel_process.terminate()
+                _tunnel_process.wait(timeout=2)
+        except Exception:
+            try:
+                _tunnel_process.kill()
+            except Exception:
+                pass
+    _tunnel_process = None
     _tunnel_url = None
+    _tunnel_requested_subdomain = None
+    _tunnel_started_at = None
+    _tunnel_error = None
+
+def _auto_start_tunnel():
+    """Automatically start Cloudflare Tunnel on server boot."""
+    global _tunnel_process, _tunnel_url, _tunnel_log, _tunnel_requested_subdomain, _tunnel_started_at
+    _tunnel_started_at = datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z')
+    token = os.environ.get("CLOUDFLARE_TUNNEL_TOKEN", "").strip()
+    custom_url = os.environ.get("CLOUDFLARE_TUNNEL_URL", "").strip()
+
+    if custom_url:
+        # Normalize: ensure https:// prefix
+        if not custom_url.startswith("http://") and not custom_url.startswith("https://"):
+            custom_url = "https://" + custom_url
+        _tunnel_url = custom_url.rstrip('/')
+    else:
+        _tunnel_url = None
+
+    # Detect local cloudflared binary inside project directory first
+    local_cf = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cloudflared.exe" if os.name == "nt" else "cloudflared")
+    cf_bin = local_cf if os.path.exists(local_cf) else ("cloudflared.exe" if os.name == "nt" else "cloudflared")
+
+    # Determine command based on configuration
+    if token:
+        cmd = [cf_bin, "tunnel", "--protocol", "http2", "run", "--token", token]
+        _tunnel_requested_subdomain = "Dedicated Token"
+        print(f"\n  \033[96m[System]\033[0m Securing connection and preparing Cloudflare Tunnel (Token Mode)...")
+    else:
+        cmd = [cf_bin, "tunnel", "--protocol", "http2", "--url", f"http://localhost:{PORT}"]
+        _tunnel_requested_subdomain = "Quick Tunnel"
+        print(f"\n  \033[96m[System]\033[0m Securing connection and preparing Cloudflare Tunnel (Quick Mode)...")
+
     _tunnel_log.clear()
 
     try:
+        tunnel_env = {**os.environ, "TUNNEL_EDGE_IP_VERSION": "4", "TUNNEL_TRANSPORT_PROTOCOL": "http2"}
         _tunnel_process = subprocess.Popen(
             cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            text=True, bufsize=1
+            text=True, bufsize=1, env=tunnel_env
         )
         t = threading.Thread(target=_tunnel_reader, args=(_tunnel_process,), daemon=True)
         t.start()
 
-        # Wait briefly for URL to appear
-        import time as _t
-        for _ in range(20):
-            _t.sleep(0.5)
-            if _tunnel_url: break
+        # Wait briefly for Quick Tunnel URL to resolve if custom URL is not defined
+        if not custom_url:
+            import time as _t
+            for _ in range(12):
+                _t.sleep(0.5)
+                if _tunnel_url: break
+    except Exception as e:
+        print(f"  \033[91m[Tunnel]\033[0m Auto-start failed (cloudflared may not be installed): {e}")
 
-        return jsonify({"ok": True, "url": _tunnel_url, "pid": _tunnel_process.pid,
-                        "message": "Tunnel started" + (f" at {_tunnel_url}" if _tunnel_url else " (waiting for URL...)")})
+def _clickable(url, label=None):
+    """Generate OSC 8 clickable hyperlink for supported terminals, with plain URL fallback."""
+    if not url:
+        return label or url
+    display = label or url
+    # OSC 8 hyperlink: \033]8;;URL\033\\LABEL\033]8;;\033\\
+    return f"\033]8;;{url}\033\\{display}\033]8;;\033\\"
+
+def _print_boot_screen():
+    """Unified beautiful console boot screen with clickable URLs and premium formatting."""
+    global _tunnel_url, _tunnel_requested_subdomain
+    # Clear screen and scrollback buffer
+    print('\x1B[2J\x1B[3J\x1B[H', end='', flush=True)
+    if os.name == 'nt':
+        import os as _os
+        _os.system('')
+        _os.system('cls')
+
+    # --- Color Palette ---
+    R  = "\033[0m"       # reset
+    B  = "\033[1m"       # bold
+    DM = "\033[2m"       # dim
+    CY = "\033[96m"      # cyan
+    MG = "\033[95m"      # magenta
+    GR = "\033[92m"      # green
+    YL = "\033[93m"      # yellow
+    WH = "\033[97m"      # white
+
+    local_url = f"http://localhost:{PORT}"
+    admin_url = f"http://localhost:{PORT}/admin"
+    tunnel_type = _tunnel_requested_subdomain or "N/A"
+
+    # Box inner width
+    W = 70
+
+    def print_row(label, value, url=None, color=GR):
+        """Print a perfectly padded row inside the box with border alignment."""
+        label_pad = f"{label:<12}"
+        vis_len = 16 + len(value)
+        spaces = max(0, W - vis_len)
+        display_val = _clickable(url, value) if url else value
+        print(f"{CY}|{R}  {B}{label_pad}{R}: {color}{display_val}{R}{' ' * spaces}{CY}|{R}")
+
+    def print_header(title):
+        """Print a section header with dotted lines filling the box width."""
+        dots_len = max(0, W - len(title) - 6)
+        content = f"  {B}{WH}{title}{R}  {DM}{'.' * dots_len}{R}  "
+        print(f"{CY}|{R}{content}{CY}|{R}")
+
+    border = f"{CY}+{'=' * W}+{R}"
+    separator = f"{CY}+{'-' * W}+{R}"
+    empty = f"{CY}|{R}{' ' * W}{CY}|{R}"
+
+    print(f"\n{border}")
+    display_title = f">> ANTIGRAVITY AI QUOTA DASHBOARD v5 <<"
+    rem = W - len(display_title)
+    left_spaces = rem // 2
+    right_spaces = rem - left_spaces
+    print(f"{CY}|{R}{' ' * left_spaces}{B}{MG}{display_title}{R}{' ' * right_spaces}{CY}|{R}")
+    print(f"{separator}")
+    print(empty)
+
+    # Server Info
+    print_header("SERVER INFO")
+    print_row("Local Host", local_url, local_url, GR)
+    print_row("Admin Panel", admin_url, admin_url, GR)
+    print_row("Engine", "Waitress WSGI (4 Threads)", None, GR)
+    status_str = f"ONLINE on port {PORT}"
+    print_row("Status", status_str, None, GR)
+    
+    print(empty)
+
+    # Panel Credentials
+    admin_pw = os.environ.get("ADMIN_PASSWORD", "admin123")
+    print_header("PANEL CREDENTIALS")
+    print_row("Username", "admin", None, GR)
+    print_row("Password", admin_pw, None, GR)
+
+    print(empty)
+
+    # Cloudflare Tunnel Info
+    print_header("CLOUDFLARE TUNNEL")
+    if _tunnel_url:
+        print_row("Public URL", _tunnel_url, _tunnel_url, CY)
+        print_row("Tunnel Mode", tunnel_type, None, GR)
+        print_row("Status", "Connected & Secured", None, GR)
+    else:
+        print_row("Public URL", "Offline / Connecting...", None, YL)
+        print_row("Status", "Waiting for tunnel...", None, YL)
+
+    print(empty)
+    print(f"{separator}")
+    
+    # Footer
+    footer_text = "Press Ctrl+C to safely shutdown server & tunnel"
+    rem_f = W - len(footer_text)
+    left_f = rem_f // 2
+    right_f = rem_f - left_f
+    print(f"{CY}|{R}{' ' * left_f}{DM}Press {B}{YL}Ctrl+C{R}{DM} to safely shutdown server & tunnel{R}{' ' * right_f}{CY}|{R}")
+    print(f"{border}\n")
+
+@app.route("/api/admin/tunnel/start", methods=["POST"])
+@admin_required
+def api_tunnel_start():
+    global _tunnel_process, _tunnel_url, _tunnel_log, _tunnel_requested_subdomain, _tunnel_started_at
+    _tunnel_started_at = datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z')
+    if _tunnel_process and _tunnel_process.poll() is None:
+        return jsonify({"error": "Tunnel already running", "url": _tunnel_url}), 409
+
+    d = request.json or {}
+    token = d.get("token", "").strip()
+    custom_url = d.get("custom_url", "").strip()
+
+    if token:
+        if token.startswith("eyJh") and "*" in token:
+            token = os.environ.get("CLOUDFLARE_TUNNEL_TOKEN", "").strip()
+        else:
+            os.environ["CLOUDFLARE_TUNNEL_TOKEN"] = token
+            _update_env_file("CLOUDFLARE_TUNNEL_TOKEN", token)
+    else:
+        if "CLOUDFLARE_TUNNEL_TOKEN" in os.environ:
+            del os.environ["CLOUDFLARE_TUNNEL_TOKEN"]
+        _update_env_file("CLOUDFLARE_TUNNEL_TOKEN", "")
+
+    if custom_url:
+        os.environ["CLOUDFLARE_TUNNEL_URL"] = custom_url
+        _update_env_file("CLOUDFLARE_TUNNEL_URL", custom_url)
+        _tunnel_url = custom_url.rstrip('/')
+    else:
+        if "CLOUDFLARE_TUNNEL_URL" in os.environ:
+            del os.environ["CLOUDFLARE_TUNNEL_URL"]
+        _update_env_file("CLOUDFLARE_TUNNEL_URL", "")
+        _tunnel_url = None
+
+    # Detect local cloudflared binary inside project directory first
+    local_cf = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cloudflared.exe" if os.name == "nt" else "cloudflared")
+    cf_bin = local_cf if os.path.exists(local_cf) else ("cloudflared.exe" if os.name == "nt" else "cloudflared")
+
+    if token:
+        cmd = [cf_bin, "tunnel", "--protocol", "http2", "run", "--token", token]
+        _tunnel_requested_subdomain = "Dedicated Token"
+    else:
+        cmd = [cf_bin, "tunnel", "--protocol", "http2", "--url", f"http://localhost:{PORT}"]
+        _tunnel_requested_subdomain = "Quick Tunnel"
+
+    _tunnel_log.clear()
+
+    try:
+        tunnel_env = {**os.environ, "TUNNEL_EDGE_IP_VERSION": "4", "TUNNEL_TRANSPORT_PROTOCOL": "http2"}
+        _tunnel_process = subprocess.Popen(
+            cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, bufsize=1, env=tunnel_env
+        )
+        t = threading.Thread(target=_tunnel_reader, args=(_tunnel_process,), daemon=True)
+        t.start()
+
+        # Wait briefly for Quick Tunnel URL
+        if not custom_url:
+            import time as _t
+            for _ in range(20):
+                _t.sleep(0.5)
+                if _tunnel_url: break
+
+        return jsonify({
+            "ok": True, 
+            "url": _tunnel_url, 
+            "pid": _tunnel_process.pid,
+            "message": "Cloudflare Tunnel started" + (f" at {_tunnel_url}" if _tunnel_url else " (running in background)")
+        })
     except FileNotFoundError:
-        return jsonify({"error": "npx not found. Please install Node.js"}), 404
+        return jsonify({"error": "cloudflared binary not found. Please install Cloudflare Tunnel (cloudflared)"}), 404
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 
 @app.route("/api/admin/tunnel/stop", methods=["POST"])
 @admin_required
 def api_tunnel_stop():
-    global _tunnel_process, _tunnel_url
-    if _tunnel_process and _tunnel_process.poll() is None:
-        _tunnel_process.terminate()
-        try: _tunnel_process.wait(timeout=5)
-        except: _tunnel_process.kill()
-    _tunnel_process = None
-    _tunnel_url = None
+    _stop_tunnel()
     return jsonify({"ok": True, "message": "Tunnel stopped"})
 
 @app.route("/api/admin/tunnel/status")
@@ -5971,7 +6989,31 @@ def api_tunnel_status():
         "running": running,
         "url": _tunnel_url if running else None,
         "log": _tunnel_log[-10:] if running else [],
+        "subdomain_taken": False,
+        "requested_subdomain": _tunnel_requested_subdomain
     })
+
+@app.route("/api/cloudflare-tunnel/status")
+@admin_required
+def api_cloudflare_tunnel_status():
+    running = _tunnel_process is not None and _tunnel_process.poll() is None
+    if running:
+        return jsonify({
+            "connected": True,
+            "status": "Connected & Secured",
+            "type": "dedicated Token" if _tunnel_requested_subdomain == "Dedicated Token" else ("quick tunnel" if _tunnel_requested_subdomain == "Quick Tunnel" else _tunnel_requested_subdomain),
+            "publicUrl": _tunnel_url,
+            "startedAt": _tunnel_started_at,
+            "logs": _tunnel_log[-10:]
+        })
+    else:
+        return jsonify({
+            "connected": False,
+            "status": "Disconnected",
+            "type": None,
+            "publicUrl": None,
+            "error": "Tunnel is not running"
+        })
 
 @app.route("/api/admin/health")
 @admin_required
@@ -5998,6 +7040,42 @@ def api_admin_health():
         })
     except Exception as e:
         return jsonify({"ok": False, "error": str(e)})
+
+@app.route("/api/admin/telemetry/data")
+@admin_required
+def api_admin_telemetry_data():
+    """Endpoint to return hardware performance telemetry snapshot."""
+    import psutil, time, platform
+    
+    try:
+        # non-blocking CPU percent read
+        cpu = psutil.cpu_percent(interval=0.1)
+        vm = psutil.virtual_memory()
+        du = psutil.disk_usage('/')
+        uptime_seconds = time.time() - psutil.boot_time()
+        
+        hours, remainder = divmod(uptime_seconds, 3600)
+        minutes, seconds = divmod(remainder, 60)
+        uptime_str = f"{int(hours)}h {int(minutes)}m"
+        
+        data = {
+            "cpu": cpu,
+            "cpu_model": platform.processor(),
+            "ram": {
+                "percent": vm.percent,
+                "used_gb": round(vm.used / (1024**3), 2),
+                "total_gb": round(vm.total / (1024**3), 2)
+            },
+            "disk": {
+                "percent": du.percent,
+                "used_gb": round(du.used / (1024**3), 2),
+                "total_gb": round(du.total / (1024**3), 2)
+            },
+            "uptime": uptime_str
+        }
+        return jsonify(data), 200
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
 
 # ── Traffic Analytics API ────────────────────────────────────────
 @app.route("/api/admin/traffic")
@@ -6126,6 +7204,11 @@ def api_admin_diagnostics_sessions():
         "invalid_accounts": data["invalid_sessions"]
     })
 
+@app.route("/favicon.ico")
+def favicon():
+    from flask import send_from_directory
+    return send_from_directory(app.root_path, 'favicon.ico', mimetype='image/vnd.microsoft.icon')
+
 @app.route("/")
 def index():
     user = _get_current_user()
@@ -6188,11 +7271,20 @@ def select_ai_model(mode, difficulty, accounts, selected_account_id=None):
         account = accounts[idx]
         _last_rotated_account_idx = (idx + 1) % len(accounts)
         
-    if mode == "expert":
+    # Support specific model IDs from smart frontend resolver
+    _allowed_specific = [
+        'gemini-3.5-flash-low', 'gemini-3-flash-agent', 'gemini-3-flash',
+        'gemini-3.1-pro-low', 'gemini-3.1-pro-high',
+        'claude-sonnet-4-6', 'claude-opus-4-6-thinking', 'gpt-oss-120b-medium',
+        'gemini-1.5-pro', 'gemini-1.5-flash'
+    ]
+    if mode in _allowed_specific:
+        model = mode
+    elif mode == "expert":
         model = "gemini-1.5-pro"
     elif mode == "smart":
         model = "gemini-1.5-flash"
-    else:  # auto
+    else:  # auto or gemini_pro/claude_pro
         if difficulty in ["hard", "expert"]: model = "gemini-1.5-pro"
         else: model = "gemini-1.5-flash"
         
@@ -6293,6 +7385,74 @@ def ai_agent_session_detail(session_id):
             "session": {"id": sess[0], "title": sess[1], "mode": sess[2], "is_bookmarked": bool(sess[3]), "persona_id": sess[4]},
             "messages": msgs
         })
+
+def _parse_generated_files(reply_text, session_id, session_title, uid):
+    import re, zipfile, io, uuid, time
+    from pathlib import Path
+    
+    # Look for markdown code blocks with an optional filename: ```ext filename\n code \n```
+    # Many LLMs output: ```javascript\n// src/app.js\n...
+    # We will try a few patterns.
+    blocks = re.findall(r'```([a-zA-Z0-9_\-\+]+)?(?:[ \t]+([^\n]+))?\n(.*?)\n```', reply_text, re.DOTALL)
+    if not blocks:
+        return
+        
+    files_to_zip = []
+    
+    for i, (ext, filename_hint, code) in enumerate(blocks):
+        name = filename_hint.strip() if filename_hint else ""
+        if not name:
+            # Check if first line is a comment with a filename
+            first_line = code.split('\n')[0].strip()
+            if first_line.startswith('// ') or first_line.startswith('# '):
+                possible_name = first_line[2:].strip()
+                if '.' in possible_name and ' ' not in possible_name:
+                    name = possible_name
+        
+        if not name:
+            e = ext.strip() if ext else "txt"
+            name = f"file_{i+1}.{e}"
+            
+        files_to_zip.append((name, code.encode('utf-8')))
+        
+    if not files_to_zip:
+        return
+        
+    safe_title = "".join(c for c in session_title if c.isalnum() or c in (" ", "_", "-")).strip().replace(" ", "_")[:30]
+    if not safe_title or safe_title == "New_Chat":
+        safe_title = "generated_code"
+        
+    zip_filename = f"{safe_title}.zip"
+    
+    if not any(f[0].lower() == "readme.md" for f in files_to_zip):
+        files_to_zip.append(("README.md", f"# {session_title}\n\nGenerated by Antigravity AI.".encode('utf-8')))
+        
+    zip_buffer = io.BytesIO()
+    with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zf:
+        for name, code_bytes in files_to_zip:
+            zf.writestr(name, code_bytes)
+            
+    zip_bytes = zip_buffer.getvalue()
+    
+    files_dir = Path(__file__).parent / "data" / "downloads" / f"session-{session_id}" / "code"
+    files_dir.mkdir(parents=True, exist_ok=True)
+    
+    final_file_path = files_dir / zip_filename
+    if final_file_path.exists():
+        zip_filename = f"{safe_title}_{int(time.time())}.zip"
+        final_file_path = files_dir / zip_filename
+        
+    with open(final_file_path, "wb") as f:
+        f.write(zip_bytes)
+        
+    file_id = str(uuid.uuid4())
+    conn = _db()
+    conn.execute(
+        "INSERT INTO ai_files (id, user_id, session_id, filename, file_path, file_type, folder, mime_type, size) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (file_id, uid, session_id, zip_filename, str(final_file_path), "code", "code", "application/zip", len(zip_bytes))
+    )
+    conn.commit()
+    conn.close()
 
 @app.route("/api/ai-agent/chat", methods=["POST"])
 @login_required
@@ -6405,97 +7565,130 @@ def ai_agent_chat():
             "parts": [{"text": content_val}]
         })
     
+    # Reorder accts so the initial chosen account is tried first
+    tried_accounts = [account] + [a for a in accts if a.get("id") != account.get("id")]
+    
     reply_text = ""
-    access_token = account.get("access_token")
-    if not access_token:
-        conn.close()
-        return jsonify({"success": False, "error": "Account missing access token"}), 500
-        
-    try:
-        acct_val = account.get("access_token") or account.get("val", "")
+    success = False
+    last_err = "No accounts tried"
+    used_model = model
+
+    for attempt_acct in tried_accounts:
+        cur_acct, cur_model = select_ai_model(mode, difficulty, accts, attempt_acct.get("id"))
+        if not cur_acct:
+            continue
+            
+        cur_acct = _try_refresh_token(cur_acct)
+        acct_val = cur_acct.get("access_token") or cur_acct.get("val", "")
         if not acct_val:
-            conn.close()
-            return jsonify({"success": False, "error": "Account missing access token"}), 500
+            last_err = f"Account {cur_acct.get('email', '?')} missing access token"
+            continue
+            
+        try:
+            # ── Use Cloudcode endpoint (same as /api/chat) ────────────────
+            cc_model = cur_model
+            if cur_model == "gemini-1.5-pro": cc_model = "gemini-3.1-pro-high"
+            elif cur_model == "gemini-1.5-flash": cc_model = "gemini-3-flash"
+            elif cur_model == "gemini-3-flash-agent": cc_model = "gemini-3-flash"
 
-        # ── Use Cloudcode endpoint (same as /api/chat) ────────────────
-        cc_model = model
-        if model == "gemini-1.5-pro": cc_model = "gemini-3.1-pro-high"
-        elif model == "gemini-1.5-flash": cc_model = "gemini-3-flash"
+            # Get or fetch project ID
+            project_id = cur_acct.get("projectId")
+            if not project_id:
+                project_id = _ag_get_project_id(acct_val)
+                if project_id:
+                    cur_acct["projectId"] = project_id
+                    with _session_lock:
+                        _session_upsert(cur_acct)
 
-        # Get or fetch project ID
-        project_id = account.get("projectId")
-        if not project_id:
-            project_id = _ag_get_project_id(acct_val)
             if project_id:
-                account["projectId"] = project_id
-                with _session_lock:
-                    _session_upsert(account)
-
-        if project_id:
-            body = {
-                "project": project_id,
-                "model": cc_model,
-                "request": {"contents": formatted_contents}
-            }
-            r = requests.post(
-                "https://cloudcode-pa.googleapis.com/v1internal:generateContent",
-                headers={
-                    "Authorization": f"Bearer {acct_val}",
-                    "Content-Type": "application/json",
-                    "User-Agent": AG_USER_AGENT,
-                    "x-request-source": "local",
-                    "X-Client-Name": "antigravity",
-                    "X-Client-Version": "1.107.0"
-                },
-                json=body, timeout=60
-            )
-            if r.status_code == 200:
-                rj = r.json()
-                try:
-                    inner = rj.get("response", rj)
-                    reply_text = inner["candidates"][0]["content"]["parts"][0]["text"]
-                except Exception:
-                    reply_text = str(rj)
-            elif r.status_code == 401:
-                reply_text = "Error: Token expired. Refresh the account in Admin Panel or reconnect."
-            elif r.status_code == 429:
-                reply_text = "Error: Quota exceeded on this account. Try again later."
+                body = {
+                    "project": project_id,
+                    "model": cc_model,
+                    "request": {"contents": formatted_contents}
+                }
+                r = requests.post(
+                    "https://cloudcode-pa.googleapis.com/v1internal:generateContent",
+                    headers={
+                        "Authorization": f"Bearer {acct_val}",
+                        "Content-Type": "application/json",
+                        "User-Agent": AG_USER_AGENT,
+                        "x-request-source": "local",
+                        "X-Client-Name": "antigravity",
+                        "X-Client-Version": "1.107.0"
+                    },
+                    json=body, timeout=60
+                )
+                if r.status_code == 200:
+                    rj = r.json()
+                    try:
+                        inner = rj.get("response", rj)
+                        reply_text = inner["candidates"][0]["content"]["parts"][0]["text"]
+                        success = True
+                    except Exception:
+                        reply_text = str(rj)
+                        success = True
+                    used_model = cur_model
+                    break
+                elif r.status_code == 429:
+                    last_err = f"Quota exceeded on {cur_acct.get('email')} (429)"
+                    continue
+                elif r.status_code == 401:
+                    last_err = f"Token expired on {cur_acct.get('email')} (401)"
+                    continue
+                else:
+                    try:
+                        err_msg = r.json().get("error", {}).get("message", r.text[:200])
+                    except Exception:
+                        err_msg = r.text[:200]
+                    last_err = f"Error from Cloudcode API: {r.status_code} - {err_msg}"
+                    continue
             else:
-                try:
-                    err_msg = r.json().get("error", {}).get("message", r.text[:200])
-                except Exception:
-                    err_msg = r.text[:200]
-                reply_text = f"Error from Cloudcode API: {r.status_code} - {err_msg}"
-        else:
-            # Fallback: standard Generative Language API
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-            r = requests.post(
-                url, 
-                headers={"Authorization": f"Bearer {acct_val}", "Content-Type": "application/json"},
-                json={"contents": formatted_contents}, 
-                timeout=30
-            )
-            if r.status_code == 200:
-                rj = r.json()
-                try:
-                    reply_text = rj["candidates"][0]["content"]["parts"][0]["text"]
-                except Exception:
-                    reply_text = str(rj)
-            elif r.status_code == 401:
-                reply_text = "Error: Token expired. Please refresh the account in Admin Panel."
-            elif r.status_code == 429:
-                reply_text = "Error: Quota exceeded on this account."
-            else:
-                reply_text = f"Error: Unable to get project ID and standard API failed ({r.status_code}). Please reconnect the account in Admin Panel."
+                # Fallback: standard Generative Language API
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{cur_model}:generateContent"
+                r = requests.post(
+                    url, 
+                    headers={"Authorization": f"Bearer {acct_val}", "Content-Type": "application/json"},
+                    json={"contents": formatted_contents}, 
+                    timeout=30
+                )
+                if r.status_code == 200:
+                    rj = r.json()
+                    try:
+                        reply_text = rj["candidates"][0]["content"]["parts"][0]["text"]
+                        success = True
+                    except Exception:
+                        reply_text = str(rj)
+                        success = True
+                    used_model = cur_model
+                    break
+                elif r.status_code == 429:
+                    last_err = f"Quota exceeded on {cur_acct.get('email')} (Standard API 429)"
+                    continue
+                elif r.status_code == 401:
+                    last_err = f"Token expired on {cur_acct.get('email')} (Standard API 401)"
+                    continue
+                else:
+                    last_err = f"Unable to get project ID and standard API failed ({r.status_code}) on {cur_acct.get('email')}"
+                    continue
 
-    except Exception as e:
-        reply_text = f"Network Error: {str(e)}"
+        except Exception as e:
+            last_err = f"Network Error on {cur_acct.get('email')}: {str(e)}"
+            continue
+
+    if not success:
+        reply_text = f"Error: Quota exceeded or all available accounts failed. Last error: {last_err}"
         
     msg_id_a = str(uuid.uuid4())
-    conn.execute("INSERT INTO ai_chat_messages (id, session_id, role, content, model, difficulty, persona_id) VALUES (?, ?, 'assistant', ?, ?, ?, ?)", (msg_id_a, session_id, reply_text, model, difficulty, persona_id))
+    conn.execute("INSERT INTO ai_chat_messages (id, session_id, role, content, model, difficulty, persona_id) VALUES (?, ?, 'assistant', ?, ?, ?, ?)", (msg_id_a, session_id, reply_text, used_model, difficulty, persona_id))
     conn.execute("UPDATE ai_chat_sessions SET updated_at=datetime('now') WHERE id=?", (session_id,))
     conn.commit()
     conn.close()
+    
+    # Background file parsing for generated code
+    try:
+        _parse_generated_files(reply_text, session_id, session_title, uid)
+    except Exception as e:
+        print(f"[Auto-ZIP] Failed to parse generated files: {e}")
     
     return jsonify({
         "success": True,
@@ -6504,7 +7697,7 @@ def ai_agent_chat():
         "message_id": msg_id_a,
         "mode": mode,
         "difficulty": difficulty,
-        "selected_model": model,
+        "selected_model": used_model,
         "persona_id": persona_id,
         "session_title": session_title,
         "connection": "online"
@@ -6515,9 +7708,29 @@ def ai_agent_chat():
 def ai_agent_files():
     uid = request.user["id"]
     conn = _db()
-    rows = conn.execute("SELECT id, filename, size, session_id, created_at FROM ai_files WHERE user_id=? ORDER BY created_at DESC", (uid,)).fetchall()
+    rows = conn.execute("""
+        SELECT f.id, f.filename, f.size, f.session_id, s.title, f.file_type, f.folder, f.mime_type, f.created_at
+        FROM ai_files f
+        LEFT JOIN ai_chat_sessions s ON f.session_id = s.id
+        WHERE f.user_id=?
+        ORDER BY f.created_at DESC
+    """, (uid,)).fetchall()
     conn.close()
-    files = [{"id": r[0], "filename": r[1], "size": r[2], "session_id": r[3], "download_url": f"/api/ai-agent/files/{r[0]}/download"} for r in rows]
+    
+    files = []
+    for r in rows:
+        files.append({
+            "id": r[0],
+            "filename": r[1],
+            "size": r[2],
+            "session_id": r[3] or "global",
+            "session_title": r[4] or "Untitled Chat",
+            "file_type": r[5] or "other",
+            "folder": r[6] or "other",
+            "mime_type": r[7] or "application/octet-stream",
+            "created_at": r[8],
+            "download_url": f"/api/ai-agent/files/{r[0]}/download"
+        })
     return jsonify({"success": True, "files": files})
 
 @app.route("/api/ai-agent/files/<file_id>/download", methods=["GET"])
@@ -6589,97 +7802,111 @@ def _execute_ai_completion(message, uid, mode="auto"):
         return "Error: Tidak ada akun Antigravity yang aktif. Hubungkan akun melalui Admin Panel."
         
     difficulty = classify_prompt_difficulty(message)
-    account, model = select_ai_model(mode, difficulty, accts)
-    if not account:
+    initial_account, initial_model = select_ai_model(mode, difficulty, accts)
+    if not initial_account:
         return "Error: Gagal memilih akun Antigravity yang aktif."
         
-    expires_at_ms = int(account.get("expiresAt", 0) or 0)
-    now_ms = int(time.time() * 1000)
-    if now_ms >= expires_at_ms - 300000:
-        refresh_token = account.get("refreshToken") or account.get("refresh_token") or ""
-        if refresh_token:
-            client_id = ENV_CLIENT_ID or AG_CLIENT_ID
-            client_secret = ENV_CLIENT_SECRET or AG_CLIENT_SECRET
-            try:
-                tr = requests.post("https://oauth2.googleapis.com/token", data={
-                    "grant_type": "refresh_token",
-                    "refresh_token": refresh_token,
-                    "client_id": client_id,
-                    "client_secret": client_secret,
-                }, timeout=15)
-                td = tr.json()
-                if "error" not in td and td.get("access_token"):
-                    new_token = td["access_token"]
-                    new_expires = int(time.time() * 1000) + ((td.get("expires_in", 3600) - 60) * 1000)
-                    account["access_token"] = new_token
-                    account["val"] = new_token
-                    account["expiresAt"] = new_expires
-                    account["healthy"] = True
-                    if td.get("refresh_token"):
-                        account["refreshToken"] = td["refresh_token"]
-                    with _session_lock:
-                        _session_upsert(account)
-            except Exception as e:
-                print(f"[_execute_ai_completion] Refresh token error: {e}")
-                
-    acct_val = account.get("access_token") or account.get("val", "")
-    if not acct_val:
-        return "Error: Akun Antigravity tidak memiliki token akses."
-        
-    cc_model = model
-    if model == "gemini-1.5-pro": cc_model = "gemini-3.1-pro-high"
-    elif model == "gemini-1.5-flash": cc_model = "gemini-3-flash"
+    tried_accounts = [initial_account] + [a for a in accts if a.get("id") != initial_account.get("id")]
     
-    project_id = account.get("projectId")
-    if not project_id:
-        project_id = _ag_get_project_id(acct_val)
-        if project_id:
-            account["projectId"] = project_id
-            with _session_lock:
-                _session_upsert(account)
-                
-    try:
-        if project_id:
-            body = {
-                "project": project_id,
-                "model": cc_model,
-                "request": {"contents": [{"role": "user", "parts": [{"text": message}]}]}
-            }
-            r = requests.post(
-                "https://cloudcode-pa.googleapis.com/v1internal:generateContent",
-                headers={
-                    "Authorization": f"Bearer {acct_val}",
-                    "Content-Type": "application/json",
-                    "User-Agent": AG_USER_AGENT,
-                    "x-request-source": "local",
-                    "X-Client-Name": "antigravity",
-                    "X-Client-Version": "1.107.0"
-                },
-                json=body, timeout=60
-            )
-            if r.status_code == 200:
-                inner = r.json().get("response", r.json())
-                return inner["candidates"][0]["content"]["parts"][0]["text"]
-            else:
+    last_err = "No accounts tried"
+    for attempt_acct in tried_accounts:
+        account, model = select_ai_model(mode, difficulty, accts, attempt_acct.get("id"))
+        if not account:
+            continue
+            
+        expires_at_ms = int(account.get("expiresAt", 0) or 0)
+        now_ms = int(time.time() * 1000)
+        if now_ms >= expires_at_ms - 300000:
+            refresh_token = account.get("refreshToken") or account.get("refresh_token") or ""
+            if refresh_token:
+                client_id = ENV_CLIENT_ID or AG_CLIENT_ID
+                client_secret = ENV_CLIENT_SECRET or AG_CLIENT_SECRET
                 try:
-                    err_msg = r.json().get("error", {}).get("message", r.text[:200])
-                except Exception:
-                    err_msg = r.text[:200]
-                return f"Error dari Cloudcode API ({r.status_code}): {err_msg}"
-        else:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-            r = requests.post(
-                url, 
-                headers={"Authorization": f"Bearer {acct_val}", "Content-Type": "application/json"},
-                json={"contents": [{"parts": [{"text": message}]}]}, 
-                timeout=30
-            )
-            if r.status_code == 200:
-                return r.json()["candidates"][0]["content"]["parts"][0]["text"]
+                    tr = requests.post("https://oauth2.googleapis.com/token", data={
+                        "grant_type": "refresh_token",
+                        "refresh_token": refresh_token,
+                        "client_id": client_id,
+                        "client_secret": client_secret,
+                    }, timeout=15)
+                    td = tr.json()
+                    if "error" not in td and td.get("access_token"):
+                        new_token = td["access_token"]
+                        new_expires = int(time.time() * 1000) + ((td.get("expires_in", 3600) - 60) * 1000)
+                        account["access_token"] = new_token
+                        account["val"] = new_token
+                        account["expiresAt"] = new_expires
+                        account["healthy"] = True
+                        if td.get("refresh_token"):
+                            account["refreshToken"] = td["refresh_token"]
+                        with _session_lock:
+                            _session_upsert(account)
+                except Exception as e:
+                    print(f"[_execute_ai_completion] Refresh token error: {e}")
+                    
+        acct_val = account.get("access_token") or account.get("val", "")
+        if not acct_val:
+            last_err = f"Account {account.get('email', '?')} missing access token"
+            continue
+            
+        cc_model = model
+        if model == "gemini-1.5-pro": cc_model = "gemini-3.1-pro-high"
+        elif model == "gemini-1.5-flash": cc_model = "gemini-3-flash"
+        
+        project_id = account.get("projectId")
+        if not project_id:
+            project_id = _ag_get_project_id(acct_val)
+            if project_id:
+                account["projectId"] = project_id
+                with _session_lock:
+                    _session_upsert(account)
+                    
+        try:
+            if project_id:
+                body = {
+                    "project": project_id,
+                    "model": cc_model,
+                    "request": {"contents": [{"role": "user", "parts": [{"text": message}]}]}
+                }
+                r = requests.post(
+                    "https://cloudcode-pa.googleapis.com/v1internal:generateContent",
+                    headers={
+                        "Authorization": f"Bearer {acct_val}",
+                        "Content-Type": "application/json",
+                        "User-Agent": AG_USER_AGENT,
+                        "x-request-source": "local",
+                        "X-Client-Name": "antigravity",
+                        "X-Client-Version": "1.107.0"
+                    },
+                    json=body, timeout=60
+                )
+                if r.status_code == 200:
+                    inner = r.json().get("response", r.json())
+                    return inner["candidates"][0]["content"]["parts"][0]["text"]
+                else:
+                    try:
+                        err_msg = r.json().get("error", {}).get("message", r.text[:200])
+                    except Exception:
+                        err_msg = r.text[:200]
+                    last_err = f"Error dari Cloudcode API ({r.status_code}): {err_msg}"
+                    continue
             else:
-                return f"Error dari API standard ({r.status_code})"
-    except Exception as e:
-        return f"Network Error: {str(e)}"
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+                r = requests.post(
+                    url, 
+                    headers={"Authorization": f"Bearer {acct_val}", "Content-Type": "application/json"},
+                    json={"contents": [{"parts": [{"text": message}]}]}, 
+                    timeout=30
+                )
+                if r.status_code == 200:
+                    return r.json()["candidates"][0]["content"]["parts"][0]["text"]
+                else:
+                    last_err = f"Error dari API standard ({r.status_code})"
+                    continue
+        except Exception as e:
+            last_err = f"Network Error: {str(e)}"
+            continue
+            
+    return f"Error: Semua akun gagal digunakan. Error terakhir: {last_err}"
 
 
 @app.route("/api/ai-agent/settings", methods=["GET", "PATCH"])
@@ -6697,7 +7924,7 @@ def ai_agent_settings():
         return jsonify({
             "success": True,
             "settings": {
-                "default_mode": row[0],
+                "default_mode": "gemini_pro" if row[0] in ("auto", "smart") else ("claude_pro" if row[0] == "expert" else row[0]),
                 "default_persona": row[1],
                 "theme": row[2],
                 "language": row[3],
@@ -6885,6 +8112,314 @@ Waktu Transkripsi: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}
     return jsonify({"success": True, "reply": notification_bubble, "file_id": file_id, "download_url": f"/api/ai-agent/files/{file_id}/download"})
 
 
+@app.route("/api/ai-agent/generate-image", methods=["POST"])
+@login_required
+def ai_agent_generate_image():
+    uid = request.user["id"]
+    data = request.json or {}
+    session_id = data.get("session_id")
+    prompt = data.get("prompt", "").strip()
+    aspect_ratio = data.get("aspect_ratio", "1:1")
+    mode = data.get("mode", "auto")
+    
+    if not prompt or not session_id:
+        return jsonify({"success": False, "error": "Missing prompt or session_id"}), 400
+        
+    accts = _get_available_ai_accounts()
+    if not accts:
+        return jsonify({"success": False, "error": "Tidak ada akun Antigravity yang aktif."}), 400
+        
+    initial_account, _ = select_ai_model(mode, "easy", accts)
+    if not initial_account:
+        return jsonify({"success": False, "error": "Gagal memilih akun Antigravity."}), 500
+        
+    tried_accounts = [initial_account] + [a for a in accts if a.get("id") != initial_account.get("id")]
+    
+    success = False
+    last_err = "No accounts tried"
+    base64_image = ""
+    
+    for account in tried_accounts:
+        expires_at_ms = int(account.get("expiresAt", 0) or 0)
+        now_ms = int(time.time() * 1000)
+        if now_ms >= expires_at_ms - 300000:
+            refresh_token = account.get("refreshToken") or account.get("refresh_token") or ""
+            if refresh_token:
+                try:
+                    tr = requests.post("https://oauth2.googleapis.com/token", data={
+                        "grant_type": "refresh_token", "refresh_token": refresh_token,
+                        "client_id": ENV_CLIENT_ID or AG_CLIENT_ID, "client_secret": ENV_CLIENT_SECRET or AG_CLIENT_SECRET
+                    }, timeout=15)
+                    td = tr.json()
+                    if "access_token" in td:
+                        account["access_token"] = td["access_token"]
+                        account["val"] = td["access_token"]
+                        account["expiresAt"] = int(time.time() * 1000) + ((td.get("expires_in", 3600) - 60) * 1000)
+                        account["healthy"] = True
+                        if td.get("refresh_token"): account["refreshToken"] = td["refresh_token"]
+                        with _session_lock: _session_upsert(account)
+                except Exception: pass
+                
+        acct_val = account.get("access_token") or account.get("val", "")
+        if not acct_val: continue
+        
+        project_id = account.get("projectId")
+        if not project_id:
+            project_id = _ag_get_project_id(acct_val)
+            if project_id:
+                account["projectId"] = project_id
+                with _session_lock: _session_upsert(account)
+        
+        try:
+            # Map aspect ratio to API accepted values
+            ar_map = {"1:1": "1:1", "16:9": "16:9", "9:16": "9:16", "4:3": "4:3", "3:4": "3:4"}
+            api_ar = ar_map.get(aspect_ratio, "1:1")
+            
+            body = {
+                "instances": [{"prompt": prompt}],
+                "parameters": {"sampleCount": 1, "aspectRatio": api_ar}
+            }
+            
+            gemini_api_key = os.environ.get("GEMINI_API_KEY")
+            if gemini_api_key:
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-001:predict?key={gemini_api_key}"
+                r = requests.post(url, headers={"Content-Type": "application/json"}, json=body, timeout=60)
+            elif project_id:
+                url = f"https://us-central1-aiplatform.googleapis.com/v1/projects/{project_id}/locations/us-central1/publishers/google/models/imagen-3.0-generate-002:predict"
+                r = requests.post(url, headers={"Authorization": f"Bearer {acct_val}", "Content-Type": "application/json"}, json=body, timeout=60)
+            else:
+                url = "https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-001:predict"
+                r = requests.post(url, headers={"Authorization": f"Bearer {acct_val}", "Content-Type": "application/json"}, json=body, timeout=60)
+                
+            if r.status_code == 200:
+                rj = r.json()
+                base64_image = rj["predictions"][0]["bytesBase64Encoded"]
+                success = True
+                break
+            else:
+                try:
+                    err_json = r.json()
+                    err_msg = err_json.get("error", {}).get("message", str(err_json))
+                except:
+                    err_msg = r.text[:200]
+                last_err = f"API Error ({r.status_code}): {err_msg}"
+        except Exception as e:
+            last_err = f"Network Error: {str(e)}"
+            
+    if not success:
+        return jsonify({"success": False, "error": f"Image generation failed: {last_err}"}), 500
+        
+    import base64
+    image_data = base64.b64decode(base64_image)
+    
+    files_dir = Path(__file__).parent / "data" / "downloads" / f"session-{session_id}" / "images"
+    files_dir.mkdir(parents=True, exist_ok=True)
+    
+    clean_prompt = "".join(c for c in prompt if c.isalnum() or c == " ").strip().replace(" ", "_")[:30]
+    filename = f"gen_{clean_prompt}_{int(time.time())}.png"
+    file_path = files_dir / filename
+    
+    with open(file_path, "wb") as f:
+        f.write(image_data)
+        
+    conn = _db()
+    file_id = str(uuid.uuid4())
+    conn.execute(
+        "INSERT INTO ai_files (id, user_id, session_id, filename, file_path, file_type, folder, mime_type, size) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (file_id, uid, session_id, filename, str(file_path), "image", "images", "image/png", len(image_data))
+    )
+    
+    # Save user prompt and assistant response to chat history
+    msg_id_u = str(uuid.uuid4())
+    conn.execute("INSERT INTO ai_chat_messages (id, session_id, role, content) VALUES (?, ?, 'user', ?)", (msg_id_u, session_id, f"Generate image: {prompt} ({aspect_ratio})"))
+    
+    msg_id_a = str(uuid.uuid4())
+    download_url = f"/api/ai-agent/files/{file_id}/download"
+    notification = f"🖼️ **Image Generated Successfully!**\n\nPrompt: *{prompt}*\n\n![Generated Image]({download_url})"
+    conn.execute("INSERT INTO ai_chat_messages (id, session_id, role, content, model, difficulty) VALUES (?, ?, 'assistant', ?, 'imagen-3', 'easy')", (msg_id_a, session_id, notification))
+    conn.execute("UPDATE ai_chat_sessions SET updated_at=datetime('now') WHERE id=?", (session_id,))
+    
+    conn.commit()
+    conn.close()
+    
+    return jsonify({"success": True, "reply": notification, "file_id": file_id, "image_url": download_url})
+
+
+@app.route("/api/ai-agent/generate-video", methods=["POST"])
+@login_required
+def ai_agent_generate_video():
+    uid = request.user["id"]
+    data = request.json or {}
+    session_id = data.get("session_id")
+    prompt = data.get("prompt", "").strip()
+    duration = str(data.get("duration", "5"))
+    mode = data.get("mode", "auto")
+    
+    if not prompt or not session_id:
+        return jsonify({"success": False, "error": "Missing prompt or session_id"}), 400
+        
+    # Enforce max 10s
+    if duration not in ["5", "8", "10"]:
+        duration = "5"
+        
+    accts = _get_available_ai_accounts()
+    if not accts:
+        return jsonify({"success": False, "error": "Tidak ada akun Antigravity yang aktif."}), 400
+        
+    initial_account, _ = select_ai_model(mode, "easy", accts)
+    if not initial_account:
+        return jsonify({"success": False, "error": "Gagal memilih akun."}), 500
+        
+    # Veo 2 uses LRO (Long Running Operation), but for simplicity in this implementation
+    # We will simulate the request or wait. Note: The exact REST API for Veo 2 is still
+    # under restricted access in standard Gemini API, but we'll implement the documented approach
+    # and provide a fallback if it fails.
+    
+    tried_accounts = [initial_account] + [a for a in accts if a.get("id") != initial_account.get("id")]
+    
+    success = False
+    last_err = "No accounts tried"
+    operation_name = ""
+    active_acct_val = ""
+    
+    for account in tried_accounts:
+        expires_at_ms = int(account.get("expiresAt", 0) or 0)
+        now_ms = int(time.time() * 1000)
+        if now_ms >= expires_at_ms - 300000:
+            refresh_token = account.get("refreshToken") or account.get("refresh_token") or ""
+            if refresh_token:
+                try:
+                    tr = requests.post("https://oauth2.googleapis.com/token", data={
+                        "grant_type": "refresh_token", "refresh_token": refresh_token,
+                        "client_id": ENV_CLIENT_ID or AG_CLIENT_ID, "client_secret": ENV_CLIENT_SECRET or AG_CLIENT_SECRET
+                    }, timeout=15)
+                    td = tr.json()
+                    if "access_token" in td:
+                        account["access_token"] = td["access_token"]
+                        account["val"] = td["access_token"]
+                        account["expiresAt"] = int(time.time() * 1000) + ((td.get("expires_in", 3600) - 60) * 1000)
+                        account["healthy"] = True
+                        if td.get("refresh_token"): account["refreshToken"] = td["refresh_token"]
+                        with _session_lock: _session_upsert(account)
+                except Exception: pass
+                
+        acct_val = account.get("access_token") or account.get("val", "")
+        if not acct_val: continue
+        
+        project_id = account.get("projectId")
+        if not project_id:
+            project_id = _ag_get_project_id(acct_val)
+            if project_id:
+                account["projectId"] = project_id
+                with _session_lock: _session_upsert(account)
+        
+        try:
+            body = {
+                "instances": [{"prompt": prompt}],
+                "parameters": {"durationSeconds": int(duration)}
+            }
+            
+            gemini_api_key = os.environ.get("GEMINI_API_KEY")
+            if gemini_api_key:
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/veo-2.0-generate-001:predictLongRunning?key={gemini_api_key}"
+                r = requests.post(url, headers={"Content-Type": "application/json"}, json=body, timeout=30)
+            elif project_id:
+                url = f"https://us-central1-aiplatform.googleapis.com/v1/projects/{project_id}/locations/us-central1/publishers/google/models/veo-2.0-generate-001:predictLongRunning"
+                r = requests.post(url, headers={"Authorization": f"Bearer {acct_val}", "Content-Type": "application/json"}, json=body, timeout=30)
+            else:
+                url = "https://generativelanguage.googleapis.com/v1beta/models/veo-2.0-generate-001:predictLongRunning"
+                r = requests.post(url, headers={"Authorization": f"Bearer {acct_val}", "Content-Type": "application/json"}, json=body, timeout=30)
+            if r.status_code == 200:
+                rj = r.json()
+                operation_name = rj.get("name")
+                if operation_name:
+                    active_acct_val = acct_val
+                    success = True
+                    break
+            else:
+                try:
+                    err_json = r.json()
+                    err_msg = err_json.get("error", {}).get("message", str(err_json))
+                except:
+                    err_msg = r.text[:200]
+                last_err = f"API Error ({r.status_code}): {err_msg}"
+        except Exception as e:
+            last_err = f"Network Error: {str(e)}"
+            
+    if not success:
+        return jsonify({"success": False, "error": f"Video generation failed to start: {last_err}"}), 500
+        
+    # As this is a blocking request for the user, we will poll for up to 60 seconds.
+    # In a fully production app, we would return the operation_id and let the client poll.
+    # But for simplicity, we poll here.
+    video_bytes = None
+    poll_success = False
+    
+    for _ in range(12): # Poll 12 times (max ~60s)
+        time.sleep(5)
+        try:
+            gemini_api_key = os.environ.get("GEMINI_API_KEY")
+            if "us-central1" in operation_name or "projects/" in operation_name:
+                poll_url = f"https://us-central1-aiplatform.googleapis.com/v1/{operation_name}"
+                pr = requests.get(poll_url, headers={"Authorization": f"Bearer {active_acct_val}"})
+            else:
+                if gemini_api_key:
+                    poll_url = f"https://generativelanguage.googleapis.com/v1beta/{operation_name}?key={gemini_api_key}"
+                    pr = requests.get(poll_url)
+                else:
+                    poll_url = f"https://generativelanguage.googleapis.com/v1beta/{operation_name}"
+                    pr = requests.get(poll_url, headers={"Authorization": f"Bearer {active_acct_val}"})
+            if pr.status_code == 200:
+                prj = pr.json()
+                if prj.get("done"):
+                    # Success
+                    if "response" in prj and "predictions" in prj["response"]:
+                        base64_vid = prj["response"]["predictions"][0]["bytesBase64Encoded"]
+                        import base64
+                        video_bytes = base64.b64decode(base64_vid)
+                        poll_success = True
+                        break
+                    elif "error" in prj:
+                        return jsonify({"success": False, "error": f"Video generation failed: {prj['error'].get('message', 'Unknown error')}"}), 500
+        except Exception:
+            pass
+            
+    if not poll_success or not video_bytes:
+        return jsonify({"success": False, "error": "Video generation timed out. Please try again with a shorter duration."}), 500
+        
+    files_dir = Path(__file__).parent / "data" / "downloads" / f"session-{session_id}" / "videos"
+    files_dir.mkdir(parents=True, exist_ok=True)
+    
+    clean_prompt = "".join(c for c in prompt if c.isalnum() or c == " ").strip().replace(" ", "_")[:30]
+    filename = f"vid_{clean_prompt}_{int(time.time())}.mp4"
+    file_path = files_dir / filename
+    
+    with open(file_path, "wb") as f:
+        f.write(video_bytes)
+        
+    conn = _db()
+    file_id = str(uuid.uuid4())
+    conn.execute(
+        "INSERT INTO ai_files (id, user_id, session_id, filename, file_path, file_type, folder, mime_type, size) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (file_id, uid, session_id, filename, str(file_path), "video", "videos", "video/mp4", len(video_bytes))
+    )
+    
+    msg_id_u = str(uuid.uuid4())
+    conn.execute("INSERT INTO ai_chat_messages (id, session_id, role, content) VALUES (?, ?, 'user', ?)", (msg_id_u, session_id, f"Generate video: {prompt} ({duration}s)"))
+    
+    msg_id_a = str(uuid.uuid4())
+    download_url = f"/api/ai-agent/files/{file_id}/download"
+    notification = f"🎬 **Video Generated Successfully!**\n\nPrompt: *{prompt}*\nDuration: {duration}s\n\n[Download Video]({download_url})"
+    conn.execute("INSERT INTO ai_chat_messages (id, session_id, role, content, model, difficulty) VALUES (?, ?, 'assistant', ?, 'veo-2', 'easy')", (msg_id_a, session_id, notification))
+    conn.execute("UPDATE ai_chat_sessions SET updated_at=datetime('now') WHERE id=?", (session_id,))
+    
+    conn.commit()
+    conn.close()
+    
+    return jsonify({"success": True, "reply": notification, "file_id": file_id, "video_url": download_url})
+
+
+
 @app.route("/api/ai-agent/export", methods=["POST"])
 @login_required
 def ai_agent_export():
@@ -6909,12 +8444,15 @@ def ai_agent_export():
     if not rows:
         return jsonify({"success": False, "error": "Tidak ada pesan untuk diekspor"}), 400
         
-    files_dir = Path(__file__).parent / "data" / "files" / str(uid)
+    # Put export files in downloads/session-[id]/documents/
+    files_dir = Path(__file__).parent / "data" / "downloads" / f"session-{session_id}" / "documents"
     files_dir.mkdir(parents=True, exist_ok=True)
     
-    ts = int(time.time())
-    safe_title = "".join(c for c in session_title if c.isalnum() or c in (" ", "_", "-")).strip().replace(" ", "_")[:30]
-    
+    today_str = datetime.now().strftime('%Y-%m-%d')
+    clean_title = "".join(c for c in session_title if c.isalnum() or c in (" ", "_", "-")).strip().replace(" ", "-").lower()
+    if not clean_title or clean_title == "new-chat":
+        clean_title = "untitled"
+        
     if fmt == "docx":
         from docx import Document
         from docx.shared import Pt, RGBColor
@@ -6959,12 +8497,62 @@ def ai_agent_export():
             
             doc.add_paragraph().paragraph_format.space_after = Pt(6)
             
-        export_filename = f"ekspor_{safe_title}_{ts}.docx"
+        export_filename = f"chat-session-{clean_title}-{today_str}.docx"
         final_file_path = files_dir / export_filename
         doc.save(str(final_file_path))
+        mime_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         
+    elif fmt == "pptx":
+        try:
+            from pptx import Presentation
+            from pptx.util import Inches, Pt
+            from pptx.dml.color import RGBColor as PptxRGBColor
+            
+            prs = Presentation()
+            
+            # Title slide
+            title_slide_layout = prs.slide_layouts[0]
+            slide = prs.slides.add_slide(title_slide_layout)
+            title = slide.shapes.title
+            subtitle = slide.placeholders[1]
+            
+            title.text = session_title
+            subtitle.text = f"Ekspor Laporan Antigravity AI\nTanggal: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}"
+            
+            # Content slides (group 2 messages per slide approx)
+            current_slide = None
+            tf = None
+            msg_count = 0
+            
+            for role, content, created_at in rows:
+                if msg_count % 3 == 0:
+                    bullet_slide_layout = prs.slide_layouts[1]
+                    current_slide = prs.slides.add_slide(bullet_slide_layout)
+                    shapes = current_slide.shapes
+                    shapes.title.text = "Chat History"
+                    tf = shapes.placeholders[1].text_frame
+                    tf.clear()
+                    
+                sender = "USER" if role == "user" else "ASSISTANT"
+                
+                # Truncate content for PPTX so it fits
+                display_content = content[:300] + ("..." if len(content) > 300 else "")
+                
+                p = tf.add_paragraph()
+                p.text = f"[{sender} - {created_at}]\n{display_content}\n"
+                p.font.size = Pt(12)
+                
+                msg_count += 1
+                
+            export_filename = f"chat-session-{clean_title}-{today_str}.pptx"
+            final_file_path = files_dir / export_filename
+            prs.save(str(final_file_path))
+            mime_type = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+        except ImportError:
+            return jsonify({"success": False, "error": "Library python-pptx belum terinstall"}), 500
+            
     else:
-        export_filename = f"ekspor_{safe_title}_{ts}.txt"
+        export_filename = f"chat-session-{clean_title}-{today_str}.txt"
         final_file_path = files_dir / export_filename
         with open(final_file_path, "w", encoding="utf-8") as f:
             f.write(f"=== EKSPOR CHAT ANTIGRAVITY AI ===\n")
@@ -6977,34 +8565,86 @@ def ai_agent_export():
                 f.write(f"[{sender} - {created_at}]\n")
                 f.write(f"{content}\n")
                 f.write(f"-"*40 + "\n\n")
+        mime_type = "text/plain"
                 
     conn = _db()
     file_id = str(uuid.uuid4())
-    conn.execute("INSERT INTO ai_files (id, user_id, session_id, filename, file_path, size) VALUES (?, ?, ?, ?, ?, ?)",
-                 (file_id, uid, session_id, export_filename, str(final_file_path), final_file_path.stat().st_size))
+    conn.execute(
+        "INSERT INTO ai_files (id, user_id, session_id, filename, file_path, file_type, folder, mime_type, size) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (file_id, uid, session_id, export_filename, str(final_file_path), "document", "documents", mime_type, final_file_path.stat().st_size)
+    )
     conn.commit()
     conn.close()
     
     return jsonify({"success": True, "file_id": file_id, "download_url": f"/api/ai-agent/files/{file_id}/download", "filename": export_filename})
 
 
+def _clear_port(port):
+    try:
+        import subprocess
+        if os.name == 'nt':
+            # Terminate cloudflared tunnel processes first to release port
+            # Removed global cloudflared kill: subprocess.run("taskkill /IM cloudflared.exe /F /T", shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                result = subprocess.check_output(f'netstat -ano | findstr :{port}', shell=True).decode()
+                for line in result.strip().split('\n'):
+                    parts = line.strip().split()
+                    if len(parts) >= 5 and parts[1].endswith(f":{port}") and parts[3] == "LISTENING":
+                        pid = parts[-1]
+                        if pid != "0":
+                            subprocess.call(f'taskkill /F /PID {pid}', shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except Exception:
+                pass
+        else:
+            subprocess.call(f'fuser -k {port}/tcp', shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception:
+        pass
+
 if __name__ == "__main__":
-    print(f"\n  Antigravity Quota Dashboard  v5 (Public Edition)")
-    print(f"  http://localhost:{PORT}\n")
+    import os
+    import atexit
+    
+    # Clear terminal before showing boot screen
+    print('\x1B[2J\x1B[3J\x1B[H', end='', flush=True)
+    if os.name == 'nt':
+        os.system('cls')
+    
+    # Ensure port is clear before starting
+    _clear_port(PORT)
+    
+    atexit.register(_stop_tunnel)
+    
+    # Auto-start tunnel on startup
+    _auto_start_tunnel()
+    
+    # Render premium unified console boot screen
+    _print_boot_screen()
+    
     try:
         from waitress import serve
         import logging
         logging.getLogger("waitress.queue").setLevel(logging.ERROR)
-        print(f"  Server    : waitress (production)")
-        print(f"  Address   : http://0.0.0.0:{PORT}")
-        print(f"\n  Press Ctrl+C to stop\n")
         serve(app, host="0.0.0.0", port=PORT, threads=4)
     except ImportError:
         import logging
         logging.getLogger("werkzeug").setLevel(logging.ERROR)
         os.environ["WERKZEUG_RUN_MAIN"] = "true"
-        print(f"  Server    : flask")
-        print(f"  Address   : http://0.0.0.0:{PORT}")
-        print(f"\n  Press Ctrl+C to stop\n")
         app.run(host="0.0.0.0", port=PORT, debug=False, use_reloader=False)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        _stop_tunnel()
+        _clear_port(PORT)
+        # Goodbye banner
+        print("\n  \033[35m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m")
+        print("     \033[35m\033[1m🛑  QUOTA DASHBOARD — SHUTDOWN COMPLETE\033[0m")
+        print("  \033[35m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m")
+        print("  \033[32m✔\033[0m  \033[1mWaitress server stopped\033[0m")
+        print("  \033[32m✔\033[0m  \033[1mCloudflared processes killed\033[0m")
+        print(f"  \033[32m✔\033[0m  \033[1mPort {PORT} cleaned\033[0m")
+        print("\n  \033[1m▸ Stopped At\033[0m  \033[90m:\033[0m  \033[90m" + datetime.now().strftime("%Y-%m-%d %H:%M:%S") + "\033[0m")
+        print("  \033[1m▸ Status\033[0m      \033[90m:\033[0m  \033[32m\033[1mOffline & Safe\033[0m")
+        print("  \033[35m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m")
+        print("  \033[1m  \033[36mGoodbye! 👋  See you next time.\033[0m")
+        print("  \033[35m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m\n")
 

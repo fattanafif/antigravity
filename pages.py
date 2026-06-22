@@ -104,24 +104,32 @@ AUTH_HTML = """<!DOCTYPE html><html lang="en"><head>
 </script>
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
-body{font-family:'Inter',sans-serif;background:#0c0d12;color:#e8e9f4;display:flex;align-items:center;justify-content:center;min-height:100vh}
-.card{background:#14151f;border:1px solid #1e1f2e;border-radius:16px;padding:40px;width:100%;max-width:440px;box-shadow:0 20px 60px rgba(0,0,0,0.4)}
-.card h1{font-size:24px;font-weight:700;margin-bottom:6px;text-align:center}
+body{font-family:'Inter',sans-serif;background:radial-gradient(circle at 50% 50%, #0d0e1b 0%, #040508 100%);color:#e8e9f4;display:flex;align-items:center;justify-content:center;min-height:100vh;position:relative}
+.card{background:rgba(255,255,255,0.015);border:1px solid rgba(255,255,255,0.06);border-radius:20px;padding:40px;width:100%;max-width:440px;box-shadow:0 20px 65px rgba(0,0,0,0.5);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);position:relative;overflow:hidden;}
+.card::before{content:'';position:absolute;top:0;left:0;right:0;height:3px;background:linear-gradient(to right,#4f46e5,#9333ea,#60a5fa,#4f46e5);background-size:300% 100%;animation:gradient-pulse 8s linear infinite;opacity:0.8;}
+@keyframes gradient-pulse {
+    0% { background-position: 0% 50%; }
+    50% { background-position: 100% 50%; }
+    100% { background-position: 0% 50%; }
+}
+.card h1{font-size:24px;font-weight:700;margin-bottom:6px;text-align:center;text-shadow:0 0 15px rgba(255,255,255,0.1);}
 .card .sub{font-size:13px;color:#7b7d96;text-align:center;margin-bottom:28px}
 .field{margin-bottom:16px}
 .field label{font-size:12px;font-weight:600;color:#7b7d96;margin-bottom:6px;display:block}
-.field input{width:100%;padding:12px 14px;background:#1a1b2e;border:1px solid #2a2b3d;border-radius:8px;color:#e8e9f4;font-size:14px;outline:none;transition:border-color 0.2s}
-.field input:focus{border-color:#818cf8}
-.field input.valid{border-color:#22c55e}
+.field input{width:100%;padding:12px 14px;background:rgba(0,0,0,0.3);border:1px solid rgba(255,255,255,0.08);border-radius:8px;color:#e8e9f4;font-size:14px;outline:none;transition:all 0.3s cubic-bezier(0.4, 0, 0.2, 1)}
+.field input:focus{border-color:#60a5fa;box-shadow:0 0 10px rgba(96,165,250,0.25);}
+.field input.valid{border-color:#10b981}
 .field input.invalid{border-color:#ef4444}
-.btn{width:100%;padding:14px;background:linear-gradient(135deg,#6366f1,#8b5cf6);color:#fff;border:none;border-radius:10px;font-weight:700;font-size:15px;cursor:pointer;margin-top:8px;transition:transform 0.1s}
-.btn:hover{transform:translateY(-1px)}
-.btn:disabled{opacity:0.5;cursor:not-allowed}
-.err{background:rgba(239,68,68,0.1);border:1px solid rgba(239,68,68,0.3);color:#f87171;border-radius:8px;padding:10px 14px;font-size:12px;margin-bottom:16px;display:none}
-.ok{background:rgba(34,197,94,0.1);border:1px solid rgba(34,197,94,0.3);color:#4ade80;border-radius:8px;padding:10px 14px;font-size:12px;margin-bottom:16px;display:none}
+.btn{width:100%;padding:14px;background:linear-gradient(135deg,#4f46e5 0%,#7c3aed 100%);color:#fff;border:none;border-radius:10px;font-weight:700;font-size:15px;cursor:pointer;margin-top:8px;transition:all 0.3s cubic-bezier(0.4, 0, 0.2, 1);box-shadow:0 4px 15px rgba(79,70,229,0.3);}
+.btn:hover{transform:translateY(-2px);box-shadow:0 6px 20px rgba(79,70,229,0.45);}
+.btn:disabled{opacity:0.5;cursor:not-allowed;transform:none;box-shadow:none;}
+.err{background:rgba(239,68,68,0.08);border:1px solid rgba(239,68,68,0.25);color:#f87171;border-radius:8px;padding:10px 14px;font-size:12px;margin-bottom:16px;display:none}
+.ok{background:rgba(16,185,129,0.08);border:1px solid rgba(16,185,129,0.25);color:#34d399;border-radius:8px;padding:10px 14px;font-size:12px;margin-bottom:16px;display:none}
 .links{text-align:center;margin-top:20px;font-size:13px;color:#7b7d96}
-.links a{color:#818cf8;font-weight:600}
-.back{position:absolute;top:20px;left:20px;color:#7b7d96;font-size:13px;font-weight:600}
+.links a{color:#60a5fa;font-weight:600;text-decoration:none;transition:color 0.2s;}
+.links a:hover{color:#a78bfa;}
+.back{position:absolute;top:20px;left:20px;color:#7b7d96;font-size:13px;font-weight:600;text-decoration:none;transition:color 0.2s;}
+.back:hover{color:#fff;}
 /* Password strength meter */
 .pw-strength{margin-top:8px;display:none}
 .pw-bar{height:4px;border-radius:2px;background:#1e1f2e;overflow:hidden;margin-bottom:4px}
@@ -129,7 +137,7 @@ body{font-family:'Inter',sans-serif;background:#0c0d12;color:#e8e9f4;display:fle
 .pw-label{font-size:10px;font-weight:600}
 .pw-rules{font-size:10px;color:#7b7d96;margin-top:6px;line-height:1.6}
 .pw-rules span{display:block}
-.pw-rules span.pass{color:#22c55e}
+.pw-rules span.pass{color:#10b981}
 .pw-rules span.fail{color:#ef4444}
 /* Turnstile */
 .turnstile-wrap{display:flex;justify-content:center;margin:16px 0 8px}
@@ -320,28 +328,38 @@ RESET_HTML = """<!DOCTYPE html><html lang="en"><head>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
-body{font-family:'Inter',sans-serif;background:#0c0d12;color:#e8e9f4;display:flex;align-items:center;justify-content:center;min-height:100vh}
-.card{background:#14151f;border:1px solid #1e1f2e;border-radius:16px;padding:40px;width:100%;max-width:440px;box-shadow:0 20px 60px rgba(0,0,0,0.4)}
-.card h1{font-size:24px;font-weight:700;margin-bottom:6px;text-align:center}
+body{font-family:'Inter',sans-serif;background:radial-gradient(circle at 50% 50%, #0d0e1b 0%, #040508 100%);color:#e8e9f4;display:flex;align-items:center;justify-content:center;min-height:100vh;position:relative}
+.card{background:rgba(255,255,255,0.015);border:1px solid rgba(255,255,255,0.06);border-radius:20px;padding:40px;width:100%;max-width:440px;box-shadow:0 20px 65px rgba(0,0,0,0.5);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);position:relative;overflow:hidden;}
+.card::before{content:'';position:absolute;top:0;left:0;right:0;height:3px;background:linear-gradient(to right,#4f46e5,#9333ea,#60a5fa,#4f46e5);background-size:300% 100%;animation:gradient-pulse 8s linear infinite;opacity:0.8;}
+@keyframes gradient-pulse {
+    0% { background-position: 0% 50%; }
+    50% { background-position: 100% 50%; }
+    100% { background-position: 0% 50%; }
+}
+.card h1{font-size:24px;font-weight:700;margin-bottom:6px;text-align:center;text-shadow:0 0 15px rgba(255,255,255,0.1);}
 .card .sub{font-size:13px;color:#7b7d96;text-align:center;margin-bottom:28px}
 .field{margin-bottom:16px}
 .field label{font-size:12px;font-weight:600;color:#7b7d96;margin-bottom:6px;display:block}
-.field input{width:100%;padding:12px 14px;background:#1a1b2e;border:1px solid #2a2b3d;border-radius:8px;color:#e8e9f4;font-size:14px;outline:none;transition:border-color 0.2s}
-.field input:focus{border-color:#818cf8}
-.btn{width:100%;padding:14px;background:linear-gradient(135deg,#6366f1,#8b5cf6);color:#fff;border:none;border-radius:10px;font-weight:700;font-size:15px;cursor:pointer;margin-top:8px;transition:transform 0.1s}
-.btn:hover{transform:translateY(-1px)}
-.err{background:rgba(239,68,68,0.1);border:1px solid rgba(239,68,68,0.3);color:#f87171;border-radius:8px;padding:10px 14px;font-size:12px;margin-bottom:16px;display:none}
-.ok{background:rgba(34,197,94,0.1);border:1px solid rgba(34,197,94,0.3);color:#4ade80;border-radius:8px;padding:10px 14px;font-size:12px;margin-bottom:16px;display:none}
+.field input{width:100%;padding:12px 14px;background:rgba(0,0,0,0.3);border:1px solid rgba(255,255,255,0.08);border-radius:8px;color:#e8e9f4;font-size:14px;outline:none;transition:all 0.3s cubic-bezier(0.4, 0, 0.2, 1)}
+.field input:focus{border-color:#60a5fa;box-shadow:0 0 10px rgba(96,165,250,0.25);}
+.btn{width:100%;padding:14px;background:linear-gradient(135deg,#4f46e5 0%,#7c3aed 100%);color:#fff;border:none;border-radius:10px;font-weight:700;font-size:15px;cursor:pointer;margin-top:8px;transition:all 0.3s cubic-bezier(0.4, 0, 0.2, 1);box-shadow:0 4px 15px rgba(79,70,229,0.3);}
+.btn:hover{transform:translateY(-2px);box-shadow:0 6px 20px rgba(79,70,229,0.45);}
+.err{background:rgba(239,68,68,0.08);border:1px solid rgba(239,68,68,0.25);color:#f87171;border-radius:8px;padding:10px 14px;font-size:12px;margin-bottom:16px;display:none}
+.ok{background:rgba(16,185,129,0.08);border:1px solid rgba(16,185,129,0.25);color:#34d399;border-radius:8px;padding:10px 14px;font-size:12px;margin-bottom:16px;display:none}
 .links{text-align:center;margin-top:20px;font-size:13px;color:#7b7d96}
-.links a{color:#818cf8;font-weight:600}
+.links a{color:#60a5fa;font-weight:600;text-decoration:none;transition:color 0.2s;}
+.links a:hover{color:#a78bfa;}
 .pw-strength{margin-top:8px;display:none}
 .pw-bar{height:4px;border-radius:2px;background:#1e1f2e;overflow:hidden;margin-bottom:4px}
 .pw-fill{height:100%;border-radius:2px;transition:width 0.3s,background 0.3s}
 .pw-label{font-size:10px;font-weight:600}
 .pw-rules{font-size:10px;color:#7b7d96;margin-top:6px;line-height:1.6}
 .pw-rules span{display:block}
-.pw-rules span.pass{color:#22c55e}
+.pw-rules span.pass{color:#10b981}
 .pw-rules span.fail{color:#ef4444}
+.pw-input-wrap{position:relative}
+.pw-toggle{position:absolute;right:14px;top:10px;cursor:pointer;color:#7b7d96;font-size:16px;user-select:none;line-height:1}
+.pw-toggle:hover{color:#c5c6d8}
 </style></head><body>
 <div class="card">
   <h1>Set New Password</h1>
@@ -350,11 +368,14 @@ body{font-family:'Inter',sans-serif;background:#0c0d12;color:#e8e9f4;display:fle
   <div class="ok" id="reset-ok"></div>
   <div class="field">
     <label>New Password</label>
-    <input id="reset-pass" type="password" placeholder="Min 8 chars, Aa1" oninput="checkPw(this.value)">
+    <div class="pw-input-wrap">
+      <input id="reset-pass" type="password" placeholder="Min 8 chars, Aa1" oninput="checkPw(this.value)">
+      <span class="pw-toggle" onclick="togglePw(this, 'reset-pass')">👁️</span>
+    </div>
     <div class="pw-strength" id="pw-strength">
       <div class="pw-bar"><div class="pw-fill" id="pw-fill"></div></div>
       <div class="pw-label" id="pw-label"></div>
-      <div class="pw-rules">
+      <div class="pw-rules" style="display:grid;grid-template-columns:1fr 1fr;gap:4px">
         <span id="rule-len" class="fail">✗ Min 8 characters</span>
         <span id="rule-upper" class="fail">✗ Uppercase letter</span>
         <span id="rule-lower" class="fail">✗ Lowercase letter</span>
@@ -362,12 +383,23 @@ body{font-family:'Inter',sans-serif;background:#0c0d12;color:#e8e9f4;display:fle
       </div>
     </div>
   </div>
-  <div class="field"><label>Confirm Password</label><input id="reset-pass2" type="password" placeholder="Re-enter password"></div>
+  <div class="field">
+    <label>Confirm Password</label>
+    <div class="pw-input-wrap">
+      <input id="reset-pass2" type="password" placeholder="Re-enter password">
+      <span class="pw-toggle" onclick="togglePw(this, 'reset-pass2')">👁️</span>
+    </div>
+  </div>
   <button class="btn" onclick="doReset()">Reset Password</button>
   <div class="links"><a href="/auth/login">Back to sign in</a></div>
 </div>
 <script>
 const resetToken='{{TOKEN}}';
+function togglePw(btn, id){
+  const el = document.getElementById(id);
+  if(el.type === 'password'){ el.type = 'text'; btn.style.color='#60a5fa'; }
+  else { el.type = 'password'; btn.style.color='#7b7d96'; }
+}
 function checkPw(v){
   document.getElementById('pw-strength').style.display='block';
   const len=v.length>=8,up=/[A-Z]/.test(v),lo=/[a-z]/.test(v),nm=/[0-9]/.test(v);
@@ -378,7 +410,7 @@ function checkPw(v){
   el('rule-num').className=nm?'pass':'fail'; el('rule-num').textContent=(nm?'✓':'✗')+' Number';
   const score=[len,up,lo,nm].filter(Boolean).length;
   const fill=el('pw-fill'),label=el('pw-label');
-  const colors=['#ef4444','#f97316','#eab308','#22c55e'];
+  const colors=['#ef4444','#f97316','#eab308','#10b981'];
   const labels=['Weak','Fair','Good','Strong'];
   fill.style.width=(score*25)+'%'; fill.style.background=colors[score-1]||'#ef4444';
   label.textContent=labels[score-1]||''; label.style.color=colors[score-1]||'#ef4444';
@@ -473,700 +505,1018 @@ ADMIN_HTML = '''<!DOCTYPE html><html lang="en"><head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Admin Panel - Tans AI</title>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<!-- Chart.js for System Health Graph -->
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
-body{font-family:'Inter',sans-serif;background:#050508;color:#e8e9f4;padding:30px;min-height:100vh}
-.header{display:flex;align-items:center;justify-content:space-between;margin-bottom:30px;padding-bottom:20px;border-bottom:1px solid rgba(255,255,255,0.1)}
-.header h1{font-size:26px;font-weight:700;display:flex;align-items:center;gap:12px;background:linear-gradient(to right,#60a5fa,#a78bfa);-webkit-background-clip:text;-webkit-text-fill-color:transparent;}
-.header a{color:#94a3b8;font-size:14px;font-weight:600;padding:10px 20px;border:1px solid rgba(255,255,255,0.1);border-radius:10px;text-decoration:none;transition:all 0.2s;background:rgba(255,255,255,0.05)}
-.header a:hover{border-color:#60a5fa;color:#60a5fa;background:rgba(255,255,255,0.1)}
-.dashboard-layout { display: flex; gap: 24px; align-items: flex-start; }
-@media(max-width: 900px) { .dashboard-layout { flex-direction: column; } }
-.main-col { flex: 2; display: flex; flex-direction: column; gap: 24px; min-width: 0; }
-.side-col { flex: 1; display: flex; flex-direction: column; gap: 24px; min-width: 320px; }
-.panel{background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.1);border-radius:16px;padding:24px;box-shadow:0 10px 30px rgba(0,0,0,0.2);position:relative;overflow:hidden;}
-.panel::before{content:'';position:absolute;top:0;left:0;right:0;height:4px;background:linear-gradient(to right,#4f46e5,#9333ea);opacity:0.8;}
-.panel h2{font-size:16px;font-weight:700;margin-bottom:20px;display:flex;align-items:center;gap:10px;color:#fff; letter-spacing: 0.5px;}
-table{width:100%;border-collapse:collapse;font-size:13px}
-th{text-align:left;color:#94a3b8;font-weight:600;padding:12px 10px;border-bottom:1px solid rgba(255,255,255,0.1);text-transform:uppercase;font-size:11px;letter-spacing:1px}
-td{padding:14px 10px;border-bottom:1px solid rgba(255,255,255,0.05);color:#e8e9f4}
-.badge{display:inline-block;padding:4px 10px;border-radius:6px;font-size:11px;font-weight:700;text-transform:capitalize}
-.badge.admin{background:rgba(139,92,246,0.15);color:#a78bfa; border: 1px solid rgba(139,92,246,0.3);}
-.badge.user{background:rgba(59,130,246,0.15);color:#60a5fa; border: 1px solid rgba(59,130,246,0.3);}
-button{padding:8px 16px;border-radius:8px;font-weight:600;font-size:13px;cursor:pointer;transition:all 0.2s;outline:none;}
-button.btn-primary{background:#4f46e5;color:#fff;border:none;}
-button.btn-primary:hover{background:#4338ca;}
-button.btn-danger{background:rgba(239,68,68,0.1);color:#ef4444;border:1px solid rgba(239,68,68,0.3);}
-button.btn-danger:hover{background:#ef4444;color:#fff;}
-button.btn-outline{background:transparent;color:#e8e9f4;border:1px solid rgba(255,255,255,0.2);}
-button.btn-outline:hover{border-color:#94a3b8;}
-.modal { display: none; position: fixed; z-index: 1000; left: 0; top: 0; width: 100%; height: 100%; background-color: rgba(0,0,0,0.6); backdrop-filter: blur(4px); align-items: center; justify-content: center; }
-.modal-content { background: #14151f; padding: 24px; border-radius: 16px; border: 1px solid rgba(255,255,255,0.1); box-shadow: 0 10px 40px rgba(0,0,0,0.4); width: 100%; max-width: 450px; position: relative; }
-input, select{padding:10px 14px;background:rgba(0,0,0,0.2);border:1px solid rgba(255,255,255,0.1);border-radius:8px;color:#fff;font-size:13px;outline:none;width:100%;}
-input:focus, select:focus{border-color:#60a5fa}
-.health-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:20px;margin-bottom:24px}
-.health-card{background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.05);border-radius:12px;padding:20px;display:flex;flex-direction:column;gap:12px}
-.health-label{color:#94a3b8;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:1px}
-.health-val{font-size:28px;font-weight:700;color:#fff}
-.health-sub{font-size:11px;color:#94a3b8}
-.progress-bg{height:6px;background:rgba(0,0,0,0.3);border-radius:3px;overflow:hidden;width:100%}
-.progress-fill{height:100%;border-radius:3px;transition:width 0.5s ease-out, background 0.3s;}
-@keyframes spin { 100% { transform:rotate(360deg); } }
+body{font-family:'Inter',sans-serif;background:#050508;color:#e8e9f4;min-height:100vh;overflow-x:hidden;display:flex}
+
+/* Sidebar Layout */
+.sidebar{width:260px;background:rgba(255,255,255,0.02);border-right:1px solid rgba(255,255,255,0.06);display:flex;flex-direction:column;padding:24px 16px;backdrop-filter:blur(10px);z-index:10;}
+.sidebar h1{font-size:20px;font-weight:700;display:flex;align-items:center;gap:10px;background:linear-gradient(135deg,#60a5fa,#c084fc);-webkit-background-clip:text;-webkit-text-fill-color:transparent;margin-bottom:32px;padding-left:8px;}
+.nav-item{display:flex;align-items:center;gap:12px;padding:12px 16px;border-radius:10px;color:#94a3b8;font-size:14px;font-weight:600;cursor:pointer;transition:all 0.3s;margin-bottom:8px;}
+.nav-item:hover{background:rgba(255,255,255,0.05);color:#fff;}
+.nav-item.active{background:linear-gradient(135deg, rgba(99,102,241,0.15) 0%, rgba(139,92,246,0.15) 100%);color:#a78bfa;border:1px solid rgba(139,92,246,0.3);box-shadow:inset 0 0 10px rgba(139,92,246,0.1);}
+
+.main-content{flex:1;padding:32px 40px;height:100vh;overflow-y:auto;}
+.header-actions{display:flex;justify-content:flex-end;margin-bottom:24px;}
+.header-actions a{color:#94a3b8;font-size:13px;font-weight:600;padding:10px 20px;border:1px solid rgba(255,255,255,0.08);border-radius:10px;text-decoration:none;transition:all 0.3s;background:rgba(255,255,255,0.03);margin-left:12px;}
+.header-actions a:hover{border-color:#60a5fa;color:#60a5fa;background:rgba(96,165,250,0.08);}
+
+/* Sections */
+.view-section{display:none;animation:fadeIn 0.3s ease;}
+.view-section.active{display:block;}
+@keyframes fadeIn { from{opacity:0;transform:translateY(10px)} to{opacity:1;transform:translateY(0)} }
+
+.panel{background:rgba(255,255,255,0.015);border:1px solid rgba(255,255,255,0.06);border-radius:20px;padding:24px;box-shadow:0 20px 40px rgba(0,0,0,0.4);position:relative;overflow:hidden;backdrop-filter:blur(20px);margin-bottom:24px;}
+.panel::before{content:'';position:absolute;top:0;left:0;right:0;height:3px;background:linear-gradient(to right,#4f46e5,#9333ea,#60a5fa,#4f46e5);background-size:300% 100%;animation:gradient-pulse 8s linear infinite;opacity:0.8;}
+@keyframes gradient-pulse { 0%{background-position:0% 50%} 50%{background-position:100% 50%} 100%{background-position:0% 50%} }
+.panel h2{font-size:18px;font-weight:700;margin-bottom:20px;color:#fff;}
+
+/* Buttons */
+button{padding:8px 16px;border-radius:8px;font-weight:600;font-size:13px;cursor:pointer;transition:all 0.3s;outline:none;}
+button.btn-primary{background:linear-gradient(135deg,#4f46e5,#7c3aed);color:#fff;border:none;box-shadow:0 4px 15px rgba(79,70,229,0.3);}
+button.btn-primary:hover{background:linear-gradient(135deg,#5a52ff,#8b5cf6);transform:translateY(-2px);box-shadow:0 6px 20px rgba(79,70,229,0.45);}
+button.btn-primary:disabled{opacity:0.5;cursor:not-allowed;transform:none;}
+button.btn-danger{background:rgba(239,68,68,0.08);color:#f87171;border:1px solid rgba(239,68,68,0.25);}
+button.btn-danger:hover{background:#ef4444;color:#fff;transform:translateY(-2px);}
+button.btn-outline{background:transparent;color:#e8e9f4;border:1px solid rgba(255,255,255,0.15);}
+button.btn-outline:hover{border-color:#94a3b8;background:rgba(255,255,255,0.05);transform:translateY(-2px);}
+
+/* Table */
+table{width:100%;border-collapse:collapse;font-size:13px;text-align:left;}
+th{color:#94a3b8;font-weight:600;padding:12px 10px;border-bottom:1px solid rgba(255,255,255,0.08);text-transform:uppercase;font-size:11px;}
+td{padding:14px 10px;border-bottom:1px solid rgba(255,255,255,0.03);color:#e8e9f4;}
+.badge{display:inline-block;padding:4px 10px;border-radius:6px;font-size:11px;font-weight:700;text-transform:capitalize;}
+.badge.admin{background:rgba(167,139,250,0.1);color:#c084fc;border:1px solid rgba(167,139,250,0.25);}
+.badge.user{background:rgba(59,130,246,0.1);color:#60a5fa;border:1px solid rgba(59,130,246,0.25);}
+
+/* Inputs & Modals */
+.modal{display:none;position:fixed;z-index:1000;left:0;top:0;width:100%;height:100%;background:rgba(0,0,0,0.7);backdrop-filter:blur(8px);align-items:center;justify-content:center;}
+.modal-content{background:#0c0d16;padding:24px;border-radius:20px;border:1px solid rgba(255,255,255,0.08);box-shadow:0 20px 50px rgba(0,0,0,0.6);width:100%;max-width:480px;position:relative;}
+input,select{padding:10px 14px;background:rgba(0,0,0,0.3);border:1px solid rgba(255,255,255,0.08);border-radius:8px;color:#fff;font-size:13px;outline:none;width:100%;transition:all 0.3s;}
+input:focus,select:focus{border-color:#60a5fa;box-shadow:0 0 10px rgba(96,165,250,0.25);}
+label{display:block;font-size:11px;margin-bottom:4px;color:#94a3b8;font-weight:600;}
+
+/* Password Strength */
+.pw-wrap{position:relative;}
+.pw-toggle{position:absolute;right:14px;top:8px;cursor:pointer;color:#7b7d96;font-size:16px;}
+.pw-toggle:hover{color:#c5c6d8;}
+.pw-bar{height:4px;border-radius:2px;background:#1e1f2e;margin-top:6px;overflow:hidden;}
+.pw-fill{height:100%;width:0%;transition:width 0.3s, background 0.3s;}
+.pw-labels{display:flex;justify-content:space-between;margin-top:4px;font-size:10px;color:#7b7d96;}
+
+/* Grid Layout for Accounts */
+.accounts-grid{display:grid;grid-template-columns:repeat(3, 1fr);gap:16px;max-height:calc(100vh - 200px);overflow-y:auto;padding-right:8px;}
+@media(max-width:1400px){ .accounts-grid{grid-template-columns:repeat(2, 1fr);} }
+@media(max-width:900px){ .accounts-grid{grid-template-columns:1fr;} }
+
+/* Health Monitor */
+.health-grid{display:grid;grid-template-columns:repeat(4, 1fr);gap:20px;margin-bottom:24px;}
+.health-card{background:rgba(255,255,255,0.02);border:1px solid rgba(255,255,255,0.05);border-radius:14px;padding:20px;display:flex;flex-direction:column;gap:12px;}
+.health-val{font-size:28px;font-weight:700;color:#fff;}
+.progress-bg{height:6px;background:rgba(0,0,0,0.4);border-radius:3px;overflow:hidden;width:100%;border:1px solid rgba(255,255,255,0.03);}
+/* Toast Container */
+.toast-container{position:fixed;bottom:20px;right:20px;z-index:9999;display:flex;flex-direction:column;gap:10px;}
+.toast{background:rgba(12,13,22,0.95);border:1px solid rgba(239,68,68,0.3);color:#f8fafc;padding:16px 20px;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,0.5);backdrop-filter:blur(10px);font-size:13px;display:flex;flex-direction:column;gap:2px;animation:slideIn 0.3s ease;max-width:380px;}
+@keyframes slideIn{from{transform:translateX(100%);opacity:0}to{transform:translateX(0);opacity:1}}
+.toast.success{border-color:rgba(16,185,129,0.3);}
+.toast-title{font-weight:700;margin-bottom:2px;}
+.toast-body{color:#94a3b8;font-size:12px;line-height:1.4;}
+.toast-btn{background:none;border:none;color:#60a5fa;font-weight:600;font-size:11px;cursor:pointer;padding:0;margin-top:6px;text-transform:uppercase;display:block;}
 </style></head><body>
 
-<div class="header">
+<!-- SIDEBAR -->
+<div class="sidebar">
   <h1>🛡️ Tans-AI Admin</h1>
-  <div style="display:flex;gap:12px">
+  <div class="nav-item active" onclick="switchView('health', this)">🖥️ System Health Monitor</div>
+  <div class="nav-item" onclick="switchView('users', this)">👥 Management User</div>
+  <div class="nav-item" onclick="switchView('accounts', this)">🤖 Connected API Accounts</div>
+  <div class="nav-item" onclick="switchView('tunnel', this)">🌐 CloudFlare Tunnel</div>
+</div>
+
+<!-- MAIN CONTENT -->
+<div class="main-content">
+  <div class="header-actions">
     <a href="/dashboard">← Back to Dashboard</a>
     <a href="/auth/logout">Logout</a>
   </div>
-</div>
 
-<div class="dashboard-layout">
-  
-  <!-- LEFT COLUMN -->
-  <div class="main-col">
-    <!-- SYSTEM HEALTH -->
+  <!-- VIEW 1: SYSTEM HEALTH -->
+  <div id="view-health" class="view-section active">
     <div class="panel">
       <h2>🖥️ System Health Monitor</h2>
       <div class="health-grid" id="health-grid">
         <div class="health-card">
-          <div class="health-label">CPU Usage (<span id="h-cpu-model" style="text-transform:none">...</span>)</div>
+          <label class="health-label" style="color:#94a3b8;font-size:11px;font-weight:600;text-transform:uppercase;">CPU Usage (<span id="h-cpu-model" style="text-transform:none">...</span>)</label>
           <div class="health-val" id="h-cpu-val">--%</div>
           <div class="progress-bg"><div class="progress-fill" id="h-cpu-bar" style="width:0%;background:#4f46e5"></div></div>
         </div>
         <div class="health-card">
-          <div class="health-label">RAM Usage</div>
+          <label class="health-label" style="color:#94a3b8;font-size:11px;font-weight:600;text-transform:uppercase;">RAM Usage</label>
           <div class="health-val" id="h-ram-val">--%</div>
-          <div class="progress-bg" style="margin-bottom:4px"><div class="progress-fill" id="h-ram-bar" style="width:0%;background:#9333ea"></div></div>
-          <div class="health-sub" id="h-ram-sub">-- GB / -- GB</div>
+          <div class="progress-bg"><div class="progress-fill" id="h-ram-bar" style="width:0%;background:#9333ea"></div></div>
+          <div style="font-size:11px;color:#94a3b8;margin-top:4px;" id="h-ram-sub">-- GB / -- GB</div>
         </div>
         <div class="health-card">
-          <div class="health-label">Disk Storage</div>
+          <label class="health-label" style="color:#94a3b8;font-size:11px;font-weight:600;text-transform:uppercase;">Disk Storage</label>
           <div class="health-val" id="h-disk-val">--%</div>
-          <div class="progress-bg" style="margin-bottom:4px"><div class="progress-fill" id="h-disk-bar" style="width:0%;background:#22c55e"></div></div>
-          <div class="health-sub" id="h-disk-sub">-- GB / -- GB</div>
+          <div class="progress-bg"><div class="progress-fill" id="h-disk-bar" style="width:0%;background:#22c55e"></div></div>
+          <div style="font-size:11px;color:#94a3b8;margin-top:4px;" id="h-disk-sub">-- GB / -- GB</div>
         </div>
         <div class="health-card">
-          <div class="health-label">Uptime</div>
+          <label class="health-label" style="color:#94a3b8;font-size:11px;font-weight:600;text-transform:uppercase;">Uptime</label>
           <div class="health-val" id="h-uptime" style="color:#22c55e">--h --m</div>
-          <div class="health-sub">Since last boot</div>
+          <div style="font-size:11px;color:#94a3b8;margin-top:4px;">Since last boot</div>
         </div>
       </div>
-    </div>
-
-    <!-- API ACCOUNTS -->
-    <div class="panel">
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; flex-wrap:wrap; gap:12px;">
-        <h2 style="margin:0;">🤖 Connected API Accounts</h2>
-        <div style="display:flex; gap:8px;">
-          <button class="btn-outline" style="font-size:11px; padding:6px 12px" onclick="startOAuth()">+ Add Account (OAuth)</button>
-          <button class="btn-outline" style="font-size:11px; padding:6px 12px" onclick="refreshAccounts(this)">↻ Refresh Active Session</button>
-          <button class="btn-danger" style="font-size:11px; padding:6px 12px" onclick="clearAllAccounts()">🗑 Clear</button>
+      
+      <!-- Graph Canvas -->
+      <div style="background:rgba(0,0,0,0.2);border:1px solid rgba(255,255,255,0.05);border-radius:12px;padding:16px;margin-top:-10px;height:240px;position:relative;">
+        <h3 style="font-size:14px;font-weight:600;color:#cbd5e1;margin-bottom:10px;">Real-time Resource Usage</h3>
+        <div style="position:relative;height:170px;width:100%;">
+          <canvas id="healthChart"></canvas>
         </div>
       </div>
-      <div id="accounts-info" style="color:#94a3b8;font-size:13px;display:grid;grid-template-columns:repeat(2, 1fr);gap:16px;max-height:600px;overflow-y:auto;padding-right:8px;">Loading accounts...</div>
     </div>
   </div>
-  
-  <!-- RIGHT COLUMN -->
-  <div class="side-col">
-    <!-- TUNNEL -->
+
+  <!-- VIEW 2: MANAGEMENT USER -->
+  <div id="view-users" class="view-section">
     <div class="panel">
-      <h2>🌐 Public Tunnel (Slim.sh replacement)</h2>
-      <p style="font-size:12px;color:#94a3b8;margin-bottom:16px;line-height:1.4;">Buka akses instan ke lokal (LocalTunnel).</p>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px;">
+        <h2>👥 Management User</h2>
+        <button class="btn-primary" onclick="openUserModal()">+ Add User</button>
+      </div>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead><tr><th>ID</th><th>Name</th><th>Username</th><th>Email</th><th>Tier</th><th>Quota</th><th>Role</th><th>Verified</th><th>Actions</th></tr></thead>
+          <tbody id="users-tbody"><tr><td colspan="9" style="text-align:center;color:#94a3b8;">Loading...</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- VIEW 3: API ACCOUNTS -->
+  <div id="view-accounts" class="view-section">
+    <div class="panel">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px;flex-wrap:wrap;gap:12px;">
+        <h2>🤖 Connected API Accounts</h2>
+        <div style="display:flex;gap:8px;">
+          <button class="btn-outline" onclick="startOAuth()">+ Add Account (OAuth)</button>
+          <button class="btn-outline" onclick="refreshAccounts(this)">↻ Refresh Active Session</button>
+          <button class="btn-danger" onclick="clearAllAccounts()">🗑 Clear</button>
+        </div>
+      </div>
+      <!-- Accounts Grid -->
+      <div id="accounts-info" class="accounts-grid">
+        Loading accounts...
+      </div>
+    </div>
+  </div>
+
+  <!-- VIEW 4: CLOUDFLARE TUNNEL -->
+  <div id="view-tunnel" class="view-section">
+    <div class="panel">
+      <h2>🌐 CloudFlare Tunnel Setup</h2>
+      <p style="font-size:13px;color:#94a3b8;margin-bottom:20px;">Configure permanent subdomains or secure dedicated tunnels with Cloudflare Tunnel (cloudflared).</p>
       
-      <div id="tunnel-status" style="margin-bottom:16px;background:rgba(0,0,0,0.2);padding:12px;border-radius:10px;border:1px solid rgba(255,255,255,0.05);">
+      <div id="tunnel-status" style="background:rgba(0,0,0,0.2);padding:16px;border-radius:12px;border:1px solid rgba(255,255,255,0.05);margin-bottom:24px;">
         <div style="display:flex;justify-content:space-between;padding-bottom:12px;border-bottom:1px dashed rgba(255,255,255,0.1);font-size:13px">
-            <span style="color:#94a3b8;font-weight:500">Status</span>
-            <span id="t-status" style="font-weight:700;font-size:13px;">Checking...</span>
+            <span style="color:#94a3b8;">Status</span><span id="t-status" style="font-weight:700;">Checking...</span>
+        </div>
+        <div style="display:flex;justify-content:space-between;padding:12px 0;border-bottom:1px dashed rgba(255,255,255,0.1);font-size:13px">
+            <span style="color:#94a3b8;">Type</span><span id="t-type" style="font-weight:600">—</span>
         </div>
         <div style="display:flex;justify-content:space-between;padding-top:12px;font-size:13px">
-            <span style="color:#94a3b8;font-weight:500">URL</span>
-            <span id="t-url" style="font-family:monospace">—</span>
+            <span style="color:#94a3b8;">Public URL</span><span id="t-url" style="font-family:monospace;color:#60a5fa;">—</span>
         </div>
       </div>
       
-      <div style="display:flex; flex-direction:column; gap:10px;">
-        <input id="t-subdomain" type="text" placeholder="Custom Subdomain (opsional)" style="padding:8px 12px;">
-        <button id="t-start-btn" class="btn-primary" onclick="startTunnel()">🚀 Mulai Tunnel</button>
-        <button id="t-stop-btn" class="btn-danger" onclick="stopTunnel()" style="display:none;">■ Hentikan Tunnel</button>
+      <div style="display:flex;flex-direction:column;gap:12px;max-width:600px;">
+        <div>
+          <label>Cloudflare Tunnel Token (optional)</label>
+          <input id="t-token" type="text" placeholder="eyJh...">
+        </div>
+        <div>
+          <label>Custom URL</label>
+          <input id="t-custom-url" type="text" placeholder="e.g. app.domain.com">
+        </div>
+        <div style="display:flex;gap:12px;margin-top:8px;">
+          <button id="t-start-btn" class="btn-primary" onclick="startTunnel()">🚀 Start Tunnel</button>
+          <button id="t-stop-btn" class="btn-danger" onclick="stopTunnel()" style="display:none;">■ Stop Tunnel</button>
+        </div>
       </div>
-      <div id="t-log" style="margin-top:12px; background:rgba(0,0,0,0.3);border:1px solid rgba(255,255,255,0.05);border-radius:8px;padding:8px;font-family:monospace;font-size:10px;color:#94a3b8;max-height:100px;overflow-y:auto;display:none;white-space:pre-wrap"></div>
+
+      <div style="margin-top:24px;">
+        <label>Tunnel Logs</label>
+        <div id="t-log" style="background:#0a0a0f;border:1px solid rgba(255,255,255,0.05);border-radius:8px;padding:12px;font-family:monospace;font-size:11px;color:#a7f3d0;max-height:200px;overflow-y:auto;display:none;white-space:pre-wrap;box-shadow:inset 0 0 10px rgba(0,0,0,0.5);"></div>
+      </div>
     </div>
   </div>
-</div> <!-- /dashboard-layout -->
+</div> <!-- /main-content -->
 
-<!-- USERS FULL WIDTH PANEL -->
-<div class="panel" style="margin-top: 24px;">
-  <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
-    <h2>👥 User Management</h2>
-    <button class="btn-primary" onclick="openUserModal()">+ Add User</button>
-  </div>
-  <div style="overflow-x:auto;">
-    <table style="min-width: 100%;">
-      <thead><tr><th>ID</th><th>Name</th><th>Username</th><th>Email</th><th>Tier</th><th>Quota</th><th>Role</th><th>Verified</th><th>Actions</th></tr></thead>
-      <tbody id="users-tbody"><tr><td colspan="9" style="color:#94a3b8;text-align:center;">Loading...</td></tr></tbody>
-    </table>
-  </div>
-</div>
-
-<!-- USER MODAL -->
+<!-- MODAL: ADD/EDIT USER -->
 <div id="user-modal" class="modal">
-  <div class="modal-content" style="max-width: 400px;">
-    <h3 id="user-modal-title" style="margin-bottom: 16px; margin-top: 0; color:#fff">Add User</h3>
+  <div class="modal-content">
+    <h2 id="user-modal-title" style="margin-bottom:20px;color:#fff;">Add User</h2>
     <input type="hidden" id="user-id">
     
-    <div style="display:flex; gap:12px; margin-bottom:12px;">
-      <div style="flex:1">
-        <label style="display:block; font-size:11px; margin-bottom:4px; color:#94a3b8">First Name</label>
-        <input type="text" id="user-fname">
-      </div>
-      <div style="flex:1">
-        <label style="display:block; font-size:11px; margin-bottom:4px; color:#94a3b8">Last Name</label>
-        <input type="text" id="user-lname">
-      </div>
+    <div style="display:flex;gap:12px;margin-bottom:12px;">
+      <div style="flex:1"><label>First Name</label><input type="text" id="user-fname"></div>
+      <div style="flex:1"><label>Last Name</label><input type="text" id="user-lname"></div>
     </div>
     
-    <div style="margin-bottom:12px;">
-      <label style="display:block; font-size:11px; margin-bottom:4px; color:#94a3b8">Username</label>
-      <input type="text" id="user-username">
+    <div style="display:flex;gap:12px;margin-bottom:12px;">
+      <div style="flex:1"><label>Username</label><input type="text" id="user-username"></div>
+      <div style="flex:1"><label>Email</label><input type="email" id="user-email"></div>
     </div>
     
-    <div style="margin-bottom:12px;">
-      <label style="display:block; font-size:11px; margin-bottom:4px; color:#94a3b8">Email</label>
-      <input type="email" id="user-email">
-    </div>
-    
-    <div style="display:flex; gap:12px; margin-bottom:12px;">
+    <div style="display:flex;gap:12px;margin-bottom:12px;">
       <div style="flex:1">
-        <label style="display:block; font-size:11px; margin-bottom:4px; color:#94a3b8">Tier</label>
+        <label>Tier</label>
         <select id="user-tier">
-          <option value="Free">Free</option>
-          <option value="Pro">Pro</option>
-          <option value="VIP">VIP</option>
+          <option value="Free">Free</option><option value="Pro">Pro</option><option value="VIP">VIP</option>
         </select>
       </div>
       <div style="flex:1">
-        <label style="display:block; font-size:11px; margin-bottom:4px; color:#94a3b8">Role</label>
+        <label>Role</label>
         <select id="user-role">
-          <option value="user">User</option>
-          <option value="admin">Admin</option>
+          <option value="user">User</option><option value="admin">Admin</option>
         </select>
       </div>
       <div style="flex:1">
-        <label style="display:block; font-size:11px; margin-bottom:4px; color:#94a3b8">Verified</label>
+        <label>Verified</label>
         <select id="user-verified">
-          <option value="0">Failed/No</option>
-          <option value="1">Success/Yes</option>
+          <option value="1">Yes</option><option value="0">No</option>
         </select>
       </div>
     </div>
     
-    <div style="margin-bottom:20px;">
-      <label style="display:block; font-size:11px; margin-bottom:4px; color:#94a3b8">Password <span id="user-pw-hint" style="font-size:9px">(Leave blank to keep current)</span></label>
-      <input type="password" id="user-password">
+    <div style="margin-bottom:24px;">
+      <label>Password <span style="font-size:10px;color:#64748b;font-weight:400;">(Min 5, Max 12, uppercase, lowercase, numbers)</span></label>
+      <div class="pw-wrap">
+        <input type="password" id="user-password" maxlength="12" placeholder="Leave blank to keep current" oninput="checkAdminPwStrength(this.value)">
+        <span class="pw-toggle" onclick="togglePw(this, 'user-password')">👁️</span>
+      </div>
+      <div class="pw-bar"><div class="pw-fill" id="admin-pw-fill"></div></div>
+      <div class="pw-labels">
+        <span id="admin-pw-req" style="color:#ef4444">Requirements missing</span>
+        <span id="admin-pw-label" style="font-weight:600"></span>
+      </div>
     </div>
     
-    <div style="display:flex; justify-content:flex-end; gap:12px;">
+    <div style="display:flex;justify-content:flex-end;gap:12px;">
       <button onclick="closeUserModal()" class="btn-outline">Cancel</button>
-      <button onclick="saveUser()" class="btn-primary">Save User</button>
+      <button id="user-save-btn" onclick="saveUser()" class="btn-primary">Save User</button>
     </div>
   </div>
-</div>
-
-<!-- TEXTAREA OAUTH CALLBACK MODAL -->
-<div id="oauth-modal" class="modal">
-  <div class="modal-content" style="background: #202123; border: 1px solid rgba(255,255,255,0.08); max-width: 500px; padding: 24px;">
-    
-    <!-- Header with fake window controls -->
-    <div style="display:flex; align-items:center; gap: 12px; margin-bottom: 24px;">
-      <div style="display:flex; gap:6px;">
-        <div style="width:12px; height:12px; border-radius:50%; background:#ff5f56;"></div>
-        <div style="width:12px; height:12px; border-radius:50%; background:#4b4b4b;"></div>
-        <div style="width:12px; height:12px; border-radius:50%; background:#4b4b4b;"></div>
-      </div>
-      <h3 style="margin: 0; color:#e8e9f4; font-size:16px; font-weight:600;">Connect Antigravity</h3>
-    </div>
-
-    <!-- Spinner block -->
-    <div style="display:flex; align-items:center; gap:12px; padding: 14px; background: rgba(0,0,0,0.2); border: 1px solid rgba(255,255,255,0.05); border-radius: 8px; margin-bottom: 20px;">
-      <div style="width: 20px; height: 20px; border: 2px solid rgba(255,95,86,0.2); border-top-color: #ff5f56; border-radius: 50%; animation: spin 1s linear infinite;"></div>
-      <span style="color:#e8e9f4; font-size: 13px;">Waiting for popup authorization...</span>
-    </div>
-
-    <!-- Divider -->
-    <div style="display:flex; align-items:center; margin-bottom: 20px;">
-      <div style="flex:1; height:1px; background:rgba(255,255,255,0.05);"></div>
-      <span style="padding: 0 12px; color:#94a3b8; font-size:10px; font-weight:600; text-transform:uppercase; letter-spacing:1px;">OR PASTE CALLBACK URL MANUALLY</span>
-      <div style="flex:1; height:1px; background:rgba(255,255,255,0.05);"></div>
-    </div>
-
-    <!-- Step 1 -->
-    <div style="margin-bottom: 20px;">
-      <div style="color:#e8e9f4; font-size:13px; font-weight:600; margin-bottom:8px;">Step 1: Open this URL in your browser</div>
-      <div style="display:flex; gap:8px;">
-        <input type="text" id="oauth-url-input" readonly style="flex:1; background:rgba(255,255,255,0.05); border:none; padding:10px 14px; color:#e8e9f4; font-family:monospace; font-size:12px; border-radius:6px; outline:none;" value="Loading...">
-        <button type="button" onclick="copyOAuthUrl()" style="background:rgba(255,255,255,0.05); border:none; color:#e8e9f4; padding:0 16px; border-radius:6px; font-weight:600; font-size:12px; cursor:pointer; display:flex; align-items:center; gap:6px; transition:background 0.2s;">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
-          Copy
-        </button>
-      </div>
-    </div>
-
-    <!-- Step 2 -->
-    <div style="margin-bottom: 24px;">
-      <div style="color:#e8e9f4; font-size:13px; font-weight:600; margin-bottom:4px;">Step 2: Paste the callback URL here</div>
-      <div style="color:#94a3b8; font-size:12px; margin-bottom:10px;">After authorization, copy the full URL from your browser.</div>
-      <input type="text" id="oauth-code" style="width:100%; background:rgba(255,255,255,0.05); border:none; padding:12px 14px; color:#e8e9f4; font-family:monospace; font-size:12px; border-radius:6px; outline:none;" placeholder="http://localhost:20128/callback?code=..." oninput="checkCallbackInput()">
-    </div>
-
-    <!-- Actions -->
-    <div style="display:flex; justify-content:space-between; gap:12px;">
-      <button id="oauth-connect-btn" onclick="submitOAuthCode()" style="flex:1; background:rgba(255,255,255,0.05); color:#94a3b8; border:none; padding:12px; border-radius:8px; font-weight:600; font-size:13px; cursor:not-allowed; transition:all 0.2s;">Connect</button>
-      <button onclick="closeOAuthModal()" style="flex:1; background:transparent; color:#e8e9f4; border:none; padding:12px; border-radius:8px; font-weight:600; font-size:13px; cursor:pointer; transition:all 0.2s;">Cancel</button>
-    </div>
-
-  </div>
-</div>
+</div> <!-- Close #user-modal -->
+<div class="toast-container" id="admin-toast-container"></div>
 
 <script>
-// --- CUSTOM DIALOGS & ERROR HANDLING ---
-function customAlert(msg) {
-    alert(msg);
+// --- HTML ESCAPE HELPER ---
+function escapeHtml(str) {
+  if (typeof str !== 'string') return str === null || str === undefined ? '' : String(str);
+  return str.replace(/[&<>"']/g, function(m) {
+    switch (m) {
+      case '&': return '&amp;';
+      case '<': return '&lt;';
+      case '>': return '&gt;';
+      case '"': return '&quot;';
+      case "'": return '&#039;';
+      default: return m;
+    }
+  });
 }
 
-// --- SYSTEM HEALTH ---
-async function fetchHealth() {
+// --- TOAST LOGIC ---
+function showAdminToast(title, body, isSuccess = false, debugInfo = null) {
+  const container = document.getElementById('admin-toast-container') || (() => {
+    const c = document.createElement('div');
+    c.className = 'toast-container';
+    c.id = 'admin-toast-container';
+    document.body.appendChild(c);
+    return c;
+  })();
+  
+  const t = document.createElement('div');
+  t.className = 'toast' + (isSuccess ? ' success' : '');
+  
+  let debugBtn = '';
+  if (debugInfo) {
+    const escDebug = encodeURIComponent(JSON.stringify(debugInfo, null, 2));
+    debugBtn = `<button class="toast-btn" onclick="alert(decodeURIComponent('${escDebug}'))">View Debug Info</button>`;
+  }
+  
+  t.innerHTML = `
+    <div class="toast-title">${title}</div>
+    <div class="toast-body">${body}</div>
+    ${debugBtn}
+  `;
+  
+  container.appendChild(t);
+  setTimeout(() => {
+    t.style.opacity = '0';
+    t.style.transition = 'opacity 0.5s ease';
+    setTimeout(() => t.remove(), 500);
+  }, 8000);
+}
+
+// --- AUTO REFRESH STATE ---
+let _autoRefreshStatus = {};
+let _lastAutoRefresh = 0;
+let _autoRefreshInFlight = false;
+
+async function autoRefreshConnectedAccounts() {
+  if (_autoRefreshInFlight) return;
+  const now = Date.now();
+  if (now - _lastAutoRefresh < 60000) return; // 60 seconds cooldown
+  
+  _autoRefreshInFlight = true;
+  try {
+    const rAccts = await fetch('/api/session/list');
+    const accounts = await rAccts.json();
+    
+    const activeAccounts = accounts.filter(a => 
+      a.enabled !== false && a.enabled !== 'false' && a.enabled !== 'False' &&
+      a.healthy !== false && a.healthy !== 'false' && a.healthy !== 'False' &&
+      a.mode === 'oauth'
+    );
+    
+    if (activeAccounts.length === 0) {
+      _autoRefreshInFlight = false;
+      return;
+    }
+    
+    _lastAutoRefresh = now;
+    
+    activeAccounts.forEach(a => _autoRefreshStatus[a.id] = 'refreshing');
+    loadAccounts(); // re-render UI to show "Refreshing session..."
+    
+    await Promise.allSettled(activeAccounts.map(async (account) => {
+      try {
+        const r = await fetch('/api/session/refresh?id=' + account.id, {method:'POST'});
+        if (r.ok) {
+          const d = await r.json();
+          if (!d.success && !d.ok) {
+            _autoRefreshStatus[account.id] = 'error';
+          } else {
+            _autoRefreshStatus[account.id] = 'connected';
+          }
+        } else {
+          _autoRefreshStatus[account.id] = 'error';
+        }
+      } catch(e) {
+        _autoRefreshStatus[account.id] = 'error';
+      }
+    }));
+    
+    loadAccounts(); // re-render UI to show updated statuses
+  } catch(e) {
+    console.error('Auto refresh failed', e);
+  } finally {
+    _autoRefreshInFlight = false;
+  }
+}
+
+// --- TUNNEL LOGIC ---
+let _tunnelPollInterval = null;
+let _tunnelPollIntervalDuration = 5000;
+
+async function fetchTunnelStatusRealtime() {
+  try {
+    const r = await fetch('/api/cloudflare-tunnel/status');
+    const d = await r.json();
+    const st = document.getElementById('t-status');
+    const logs = document.getElementById('t-log');
+    
+    if (d.tokenMasked && !document.getElementById('t-token').value) {
+      document.getElementById('t-token').value = d.tokenMasked;
+    }
+    if (d.customUrl && !document.getElementById('t-custom-url').value) {
+      document.getElementById('t-custom-url').value = d.customUrl;
+    }
+
+    if(d.connected){
+      st.innerText = d.status || 'Connected & Secured';
+      st.style.color = '#22c55e';
+      document.getElementById('t-type').innerText = d.type || 'dedicated Token';
+      document.getElementById('t-url').innerHTML = d.publicUrl ? `<a href="${d.publicUrl}" target="_blank" style="color:#60a5fa;text-decoration:underline;">${d.publicUrl}</a>` : 'Waiting for URL...';
+      document.getElementById('t-start-btn').style.display='none';
+      document.getElementById('t-stop-btn').style.display='inline-block';
+      
+      if (_tunnelPollInterval && _tunnelPollIntervalDuration !== 30000 && document.getElementById('view-tunnel').classList.contains('active')) {
+         clearInterval(_tunnelPollInterval);
+         _tunnelPollInterval = setInterval(fetchTunnelStatusRealtime, 30000);
+         _tunnelPollIntervalDuration = 30000;
+      }
+    } else {
+      st.innerText = d.status || 'Disconnected';
+      st.style.color = d.status === 'Starting' ? '#fbbf24' : '#ef4444';
+      document.getElementById('t-type').innerText = d.type || '—';
+      document.getElementById('t-url').innerText = d.publicUrl || '—';
+      document.getElementById('t-start-btn').style.display='inline-block';
+      document.getElementById('t-start-btn').innerText = d.status === 'Starting' ? '⏳ Starting...' : '🚀 Start Tunnel';
+      document.getElementById('t-stop-btn').style.display='none';
+      
+      if(d.error && d.status !== 'Starting'){
+         document.getElementById('t-type').innerText = d.error;
+         document.getElementById('t-type').style.color = '#ef4444';
+      } else {
+         document.getElementById('t-type').style.color = '#94a3b8';
+      }
+      
+      if (_tunnelPollInterval && _tunnelPollIntervalDuration !== 5000 && document.getElementById('view-tunnel').classList.contains('active')) {
+         clearInterval(_tunnelPollInterval);
+         _tunnelPollInterval = setInterval(fetchTunnelStatusRealtime, 5000);
+         _tunnelPollIntervalDuration = 5000;
+      }
+    }
+
+    if(d.logs && d.logs.length > 0) {
+      logs.style.display = 'block';
+      logs.innerHTML = d.logs.join('<br>');
+      logs.scrollTop = logs.scrollHeight;
+    }
+  } catch(e){
+    console.error(e);
+  }
+}
+
+function startTunnelPolling() {
+  stopTunnelPolling();
+  fetchTunnelStatusRealtime();
+  _tunnelPollIntervalDuration = 5000;
+  _tunnelPollInterval = setInterval(fetchTunnelStatusRealtime, 5000);
+}
+
+function stopTunnelPolling() {
+  if (_tunnelPollInterval) {
+    clearInterval(_tunnelPollInterval);
+    _tunnelPollInterval = null;
+  }
+}
+
+// --- SIDEBAR LOGIC ---
+function switchView(viewId, el) {
+  try {
+    document.querySelectorAll('.view-section').forEach(sec => sec.classList.remove('active'));
+    const target = document.getElementById('view-' + viewId);
+    if(target) target.classList.add('active');
+    
+    document.querySelectorAll('.sidebar .nav-item').forEach(nav => nav.classList.remove('active'));
+    if(el) el.classList.add('active');
+    
+    if (viewId === 'accounts') {
+      try { autoRefreshConnectedAccounts(); } catch(e) { console.warn('autoRefresh error', e); }
+    }
+    
+    if (viewId === 'tunnel') {
+      try {
+        document.getElementById('t-status').innerText = 'Checking...';
+        document.getElementById('t-status').style.color = '#94a3b8';
+        startTunnelPolling();
+      } catch(e) { console.warn('tunnel poll error', e); }
+    } else {
+      try { stopTunnelPolling(); } catch(e) {}
+    }
+  } catch(e) {
+    console.error('switchView error:', e);
+  }
+}
+
+// --- PASSWORD STRENGTH LOGIC ---
+function togglePw(btn, id){
+  const el = document.getElementById(id);
+  if(el.type === 'password'){ el.type = 'text'; btn.style.color='#60a5fa'; }
+  else { el.type = 'password'; btn.style.color='#7b7d96'; }
+}
+
+let isAdminPwValid = true; // True initially so editing without changing pw works
+function checkAdminPwStrength(v) {
+  const saveBtn = document.getElementById('user-save-btn');
+  if (!v) {
+    // Empty means keeping current password
+    document.getElementById('admin-pw-fill').style.width = '0%';
+    document.getElementById('admin-pw-req').textContent = '';
+    document.getElementById('admin-pw-label').textContent = '';
+    isAdminPwValid = true;
+    saveBtn.disabled = false;
+    return;
+  }
+  
+  const len = v.length >= 5 && v.length <= 12;
+  const upper = /[A-Z]/.test(v);
+  const lower = /[a-z]/.test(v);
+  const num = /[0-9]/.test(v);
+  
+  const rulesMet = len && upper && lower && num;
+  const score = [v.length>=8, upper, lower, num].filter(Boolean).length; // Calculate visual score
+  
+  const fill = document.getElementById('admin-pw-fill');
+  const label = document.getElementById('admin-pw-label');
+  const req = document.getElementById('admin-pw-req');
+  
+  if(!rulesMet) {
+    req.textContent = "Needs: 5-12 chars, upper, lower, num";
+    req.style.color = "#ef4444";
+    fill.style.width = "33%";
+    fill.style.background = "#ef4444";
+    label.textContent = "Weak";
+    label.style.color = "#ef4444";
+    isAdminPwValid = false;
+    saveBtn.disabled = true;
+  } else {
+    req.textContent = "Requirements met ✓";
+    req.style.color = "#10b981";
+    isAdminPwValid = true;
+    saveBtn.disabled = false;
+    
+    if (score === 4 && v.length >= 8) {
+      fill.style.width = "100%";
+      fill.style.background = "#10b981"; // Excellent
+      label.textContent = "Excellent";
+      label.style.color = "#10b981";
+    } else {
+      fill.style.width = "66%";
+      fill.style.background = "#eab308"; // Good
+      label.textContent = "Good";
+      label.style.color = "#eab308";
+    }
+  }
+}
+
+// Override openUserModal to reset validation
+const _origOpenUserModal = window.openUserModal;
+window.openUserModal = function(id) {
+  if(_origOpenUserModal) _origOpenUserModal(id);
+  checkAdminPwStrength(''); // reset visual state
+};
+
+// --- CHART.JS LOGIC ---
+let healthChart = null;
+const maxDataPoints = 30; // 15s interval = ~7.5 mins history
+const chartData = {
+  labels: Array(maxDataPoints).fill(''),
+  datasets: [
+    { label: 'CPU Usage %', data: Array(maxDataPoints).fill(0), borderColor: '#4f46e5', backgroundColor: 'rgba(79,70,229,0.1)', fill: true, tension: 0.4 },
+    { label: 'RAM Usage %', data: Array(maxDataPoints).fill(0), borderColor: '#9333ea', backgroundColor: 'rgba(147,51,234,0.1)', fill: true, tension: 0.4 }
+  ]
+};
+
+function initChart() {
+  try {
+    if (typeof Chart === 'undefined') { console.warn('Chart.js not loaded'); return; }
+    const el = document.getElementById('healthChart');
+    if (!el) return;
+    const ctx = el.getContext('2d');
+    healthChart = new Chart(ctx, {
+      type: 'line',
+      data: chartData,
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: { duration: 0 },
+        scales: {
+          y: { min: 0, max: 100, grid: { color: 'rgba(255,255,255,0.05)' }, ticks: { color: '#94a3b8' } },
+          x: { grid: { display: false }, ticks: { display: false } }
+        },
+        plugins: { legend: { labels: { color: '#e8e9f4' } } }
+      }
+    });
+  } catch(e) { console.warn('Chart init failed:', e); }
+}
+
+function updateChart(cpu, ram) {
+  if(!healthChart) initChart();
+  chartData.datasets[0].data.shift();
+  chartData.datasets[0].data.push(cpu);
+  chartData.datasets[1].data.shift();
+  chartData.datasets[1].data.push(ram);
+  healthChart.update();
+}
+
+// --- KEEP EXISTING ADMIN LOGIC (Tunnel, API, User Fetching) ---
+async function loadAdmin() {
   try {
     const r = await fetch('/api/admin/health');
     const d = await r.json();
-    if(d.ok) {
-      const getCol = (p) => p < 60 ? '#22c55e' : p < 85 ? '#f59e0b' : '#ef4444';
+    document.getElementById('h-cpu-val').innerText = d.cpu + '%';
+    document.getElementById('h-cpu-bar').style.width = d.cpu + '%';
+    document.getElementById('h-cpu-model').innerText = d.cpu_model || 'Unknown';
+    document.getElementById('h-ram-val').innerText = d.ram.percent + '%';
+    document.getElementById('h-ram-bar').style.width = d.ram.percent + '%';
+    document.getElementById('h-ram-sub').innerText = d.ram.used_gb + ' GB / ' + d.ram.total_gb + ' GB';
+    document.getElementById('h-disk-val').innerText = d.disk.percent + '%';
+    document.getElementById('h-disk-bar').style.width = d.disk.percent + '%';
+    document.getElementById('h-disk-sub').innerText = d.disk.used_gb + ' GB / ' + d.disk.total_gb + ' GB';
+    document.getElementById('h-uptime').innerText = d.uptime;
+    
+    // Update chart
+    try { updateChart(d.cpu, d.ram.percent); } catch(ce) { console.warn('Chart update failed:', ce); }
+  } catch(e){ console.warn('Health fetch failed:', e); }
+
+  try { fetchTunnelStatusRealtime(); } catch(e) { console.warn('Tunnel status failed:', e); }
+
+  try { loadUsers(); } catch(e) { console.warn('loadUsers failed:', e); }
+  try { loadAccounts(); } catch(e) { console.warn('loadAccounts failed:', e); }
+}
+
+async function loadUsers() {
+  try {
+    const r = await fetch('/api/admin/users');
+    const d = await r.json();
+    let h = '';
+    d.forEach(u => {
+      let b1 = u.role === 'admin' ? 'admin' : 'user';
+      let b2 = u.verified ? '<span style="color:#10b981">Yes</span>' : '<span style="color:#ef4444">No</span>';
       
-      document.getElementById('h-cpu-val').textContent = d.cpu + '%';
-      document.getElementById('h-cpu-bar').style.width = d.cpu + '%';
-      document.getElementById('h-cpu-bar').style.background = getCol(d.cpu);
-      if(d.cpu_model) document.getElementById('h-cpu-model').textContent = d.cpu_model;
+      let tier = u.tier || 'Free';
+      let quotaLimit = 1000;
+      if (tier === 'Pro') quotaLimit = 10000;
+      if (tier === 'VIP') quotaLimit = 100000;
       
-      document.getElementById('h-ram-val').textContent = d.ram.percent + '%';
-      document.getElementById('h-ram-bar').style.width = d.ram.percent + '%';
-      document.getElementById('h-ram-bar').style.background = getCol(d.ram.percent);
-      document.getElementById('h-ram-sub').textContent = d.ram.used_gb + ' GB / ' + d.ram.total_gb + ' GB';
-      
-      document.getElementById('h-disk-val').textContent = d.disk.percent + '%';
-      document.getElementById('h-disk-bar').style.width = d.disk.percent + '%';
-      document.getElementById('h-disk-bar').style.background = getCol(d.disk.percent);
-      document.getElementById('h-disk-sub').textContent = d.disk.used_gb + ' GB / ' + d.disk.total_gb + ' GB';
-      
-      document.getElementById('h-uptime').textContent = d.uptime;
-    }
+      let fullName = ((u.first_name || '') + ' ' + (u.last_name || '')).trim();
+      if (!fullName) fullName = '-';
+
+      h += `<tr>
+        <td>${u.id}</td>
+        <td style="font-weight:600;color:#fff;">${escapeHtml(fullName)}</td>
+        <td>${escapeHtml(u.username)}</td>
+        <td>${escapeHtml(u.email)}</td>
+        <td><span class="badge" style="background:rgba(255,255,255,0.1);color:#fff;">${escapeHtml(tier)}</span></td>
+        <td>${u.quota_usage || 0} / ${quotaLimit}</td>
+        <td><span class="badge ${b1}">${escapeHtml(u.role)}</span></td>
+        <td>${b2}</td>
+        <td>
+          <button onclick="openUserModal('${u.id}')" style="background:rgba(96,165,250,0.1);color:#60a5fa;border:1px solid rgba(96,165,250,0.2);padding:4px 8px;font-size:11px;">Edit</button>
+          <button onclick="deleteUser('${u.id}')" style="background:rgba(239,68,68,0.1);color:#f87171;border:1px solid rgba(239,68,68,0.2);padding:4px 8px;font-size:11px;margin-left:4px;">Delete</button>
+        </td>
+      </tr>`;
+    });
+    document.getElementById('users-tbody').innerHTML = h;
   } catch(e) {}
 }
-fetchHealth();
-setInterval(fetchHealth, 3000);
 
-// --- GENERAL DATA ---
-let _usersData = [];
-async function loadAdmin(){
-  try {
-    const rUsers = await fetch('/api/admin/users');
-    if (!rUsers.ok) throw new Error('Session expired or server error');
-    _usersData = await rUsers.json();
-    document.getElementById('users-tbody').innerHTML=_usersData.map(u=>{
-      let quotaLimit = u.tier==='VIP' ? 'Unlimited' : (u.tier==='Pro' ? '10,000' : '1,000');
-      let qUsage = u.quota_usage || 0;
-      return '<tr>' +
-        '<td>'+u.id+'</td>' +
-        '<td>'+(u.first_name || '')+' '+(u.last_name || '')+'</td>' +
-        '<td>'+u.username+'</td>' +
-        '<td>'+u.email+'</td>' +
-        '<td><span style="background:rgba(255,255,255,0.05);padding:2px 6px;border-radius:4px;font-size:10px;border:1px solid rgba(255,255,255,0.1)">'+u.tier+'</span></td>' +
-        '<td><span style="font-size:11px">'+qUsage+' / '+quotaLimit+'</span></td>' +
-        '<td><span class="badge '+u.role+'">'+u.role+'</span></td>' +
-        '<td><span class="badge '+(u.verified?'admin':'user')+'">'+(u.verified?'Yes':'No')+'</span></td>' +
-        '<td>' +
-          '<button onclick="openUserModal('+u.id+')" style="background:none;border:none;color:#60a5fa;cursor:pointer;font-size:12px;margin-right:8px">Edit</button>' +
-          '<button onclick="deleteUser('+u.id+')" style="background:none;border:none;color:#ef4444;cursor:pointer;font-size:12px">Delete</button>' +
-        '</td>' +
-      '</tr>';
-    }).join('');
-  } catch (e) {
-    document.getElementById('users-tbody').innerHTML='<tr><td colspan="9" style="color:#ef4444;text-align:center;">Failed to load data. Please refresh.</td></tr>';
-  }
-
-  // Load API Accounts
-  try {
-    const rAccts = await fetch('/api/session/list');
-    if (!rAccts.ok) throw new Error('Failed to fetch accounts');
-    const accts=await rAccts.json();
-    document.getElementById('accounts-info').innerHTML=accts.length?accts.map(a=>
-      '<div style="background:#202123; border:1px solid rgba(255,255,255,0.05); padding:20px; border-radius:12px;">' +
-        '<div style="display:flex; justify-content:space-between; align-items:center;">' +
-            '<div style="display:flex; align-items:center; gap:12px;">' +
-                '<svg width="32" height="32" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M50 15 L15 85 Q 25 85 30 75 L50 35 L70 75 Q 75 85 85 85 Z" fill="url(#grad)" /><defs><linearGradient id="grad" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#818cf8" /><stop offset="100%" stop-color="#2dd4bf" /></linearGradient></defs></svg>' +
-                '<div style="display:flex; flex-direction:column; justify-content:center;">' +
-                    '<div style="font-weight:700; font-size:16px; color:#fff; margin-bottom:2px; line-height:1;">Antigravity</div>' +
-                    '<div style="font-size:14px; color:#9ca3af; line-height:1;">'+(a.email||a.folder)+'</div>' +
-                '</div>' +
-            '</div>' +
-            '<div style="display:flex; align-items:center; gap:16px;">' +
-                '<button style="background:none;border:none;color:#9ca3af;cursor:pointer;display:flex;align-items:center;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg></button>' +
-                '<button style="background:none;border:none;color:#9ca3af;cursor:pointer;display:flex;align-items:center;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"/></svg></button>' +
-                '<button style="background:none;border:none;color:#ef4444;cursor:pointer;display:flex;align-items:center;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>' +
-                '<div style="width:40px; height:22px; background:#f46e50; border-radius:11px; position:relative; cursor:pointer;box-shadow:inset 0 1px 3px rgba(0,0,0,0.2);"><div style="width:18px; height:18px; background:#fff; border-radius:50%; position:absolute; top:2px; right:2px; box-shadow:0 1px 2px rgba(0,0,0,0.2);"></div></div>' +
-            '</div>' +
-        '</div>' +
-        '<div style="height:1px; background:rgba(255,255,255,0.08); margin:20px 0;"></div>' +
-        '<div style="font-size:12px; color:#9ca3af; margin-bottom:16px;">Quota Usage</div>' +
-        renderModelQuotaHtml(a) +
-      '</div>').join(''):'<div style="padding:16px; background:rgba(0,0,0,0.2); border-radius:8px; text-align:center;">No connected accounts</div>';
-  } catch (e) {
-    document.getElementById('accounts-info').innerHTML='<div style="color:#ef4444">Error loading accounts. Please refresh.</div>';
-  }
+async function deleteUser(id){ if(confirm('Delete user?')){ await fetch('/api/admin/users/' + id, {method:'DELETE'}); loadAdmin(); } }
+async function startTunnel(){ 
+  document.getElementById('t-start-btn').innerText = '⏳ Starting...';
+  document.getElementById('t-start-btn').style.pointerEvents = 'none';
+  document.getElementById('t-status').innerText = 'Starting';
+  document.getElementById('t-status').style.color = '#fbbf24';
+  await fetch('/api/admin/tunnel/start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:document.getElementById('t-token').value,custom_url:document.getElementById('t-custom-url').value})}); 
+  startTunnelPolling(); 
+  document.getElementById('t-start-btn').style.pointerEvents = 'auto';
 }
-loadAdmin();
+async function stopTunnel(){ await fetch('/api/admin/tunnel/stop',{method:'POST'}); startTunnelPolling(); }
 
-// --- OAUTH & ACCOUNTS ---
-let _oauthState='';
-let oauthWin=null;
-
-window.addEventListener('message', function(e) {
-    if(e.data && e.data.type === 'oauth_callback' && e.data.url) {
-        document.getElementById('oauth-code').value = e.data.url;
-        if(oauthWin && !oauthWin.closed) oauthWin.close();
-        submitOAuthCode();
-    }
-});
-
-async function startOAuth(){
-  // Buka popup OAuth
-  oauthWin = window.open('about:blank', 'ag_oauth', 'width=520,height=640,menubar=no,toolbar=no,location=yes');
-  if(oauthWin) oauthWin.document.write('<div style="font-family:sans-serif;padding:20px;">Loading Google Login...</div>');
-  
-  try {
-    const r=await fetch('/api/oauth/start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({})});
-    const d=await r.json();
-    if(d.error){ customAlert(d.error); if(oauthWin) oauthWin.close(); return; }
-    if (!r.ok) throw new Error('Server error: ' + r.status);
-    _oauthState = d.state;
-    if(oauthWin) oauthWin.location.href = d.url;
-    
-    // Tampilkan modal textarea
-    document.getElementById('oauth-url-input').value = d.url;
-    document.getElementById('oauth-code').value = '';
-    document.getElementById('oauth-connect-btn').style.background = 'rgba(255,255,255,0.05)';
-    document.getElementById('oauth-connect-btn').style.color = '#94a3b8';
-    document.getElementById('oauth-connect-btn').style.cursor = 'not-allowed';
-    document.getElementById('oauth-modal').style.display = 'flex';
-
-    // Auto-capture callback from popup
-    let oauthPollInterval = setInterval(() => {
-        if(!oauthWin || oauthWin.closed) {
-            clearInterval(oauthPollInterval);
-            return;
-        }
-        try {
-            let loc = oauthWin.location.href;
-            if(loc && loc.includes('code=')) {
-                document.getElementById('oauth-code').value = loc;
-                checkCallbackInput();
-                clearInterval(oauthPollInterval);
-                oauthWin.close();
-                submitOAuthCode(); // Auto submit
-            }
-        } catch(e) {
-            // Cross-origin error (normal while on Google login page)
-        }
-    }, 500);
-
-  } catch (e) {
-    if(oauthWin) oauthWin.close();
-    customAlert('Action failed! ' + e.message);
-  }
-}
-
-function copyOAuthUrl() {
-  const input = document.getElementById('oauth-url-input');
-  input.select();
-  document.execCommand('copy');
-  const btn = input.nextElementSibling;
-  const oldText = btn.innerHTML;
-  btn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#22c55e" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg> Copied!';
-  setTimeout(() => { btn.innerHTML = oldText; }, 2000);
-}
-
-function checkCallbackInput() {
-  const val = document.getElementById('oauth-code').value.trim();
-  const btn = document.getElementById('oauth-connect-btn');
-  if(val.length > 10) {
-    btn.style.background = '#4b5563';
-    btn.style.color = '#fff';
-    btn.style.cursor = 'pointer';
+let _editUid = null;
+function openUserModal(id) {
+  _editUid = id;
+  const m = document.getElementById('user-modal');
+  if(!id) {
+    document.getElementById('user-modal-title').innerText = 'Add User';
+    document.querySelectorAll('#user-modal input').forEach(i=>i.value='');
+    document.getElementById('user-tier').value='Free';
+    document.getElementById('user-role').value='user';
+    document.getElementById('user-verified').value='1';
   } else {
-    btn.style.background = 'rgba(255,255,255,0.05)';
-    btn.style.color = '#94a3b8';
-    btn.style.cursor = 'not-allowed';
-  }
-}
-
-function closeOAuthModal() {
-    document.getElementById('oauth-modal').style.display = 'none';
-}
-
-async function submitOAuthCode() {
-    const codeData = document.getElementById('oauth-code').value.trim();
-    if (!codeData) return;
-    
-    let parsedCode = codeData;
-    // Extract code query parameter if it's a full URL
-    try {
-        if(codeData.includes('code=')) {
-            const urlMatch = codeData.match(/code=([^&]+)/);
-            if(urlMatch) parsedCode = urlMatch[1];
-        }
-    } catch(e) {}
-    
-    document.getElementById('oauth-modal').style.display = 'none';
-    
-    const r = await fetch('/api/oauth/exchange', {
-      method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({code: parsedCode, state: _oauthState})
-    });
-    const d = await r.json();
-    if(d.error) {
-        customAlert('OAuth error: '+d.error);
-    } else { 
-        // Simpan sesi ke server
-        d.id = Date.now().toString();
-        d.mode = 'gemini';
-        d.healthy = true;
-        await fetch('/api/session/accounts', {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify(d)
-        });
-        customAlert('Account connected successfully!'); 
-        loadAdmin(); 
-    }
-}
-
-// Auto-refresh accounts in background via active session cookie
-async function refreshAccounts(btn){
-  btn.textContent='Refreshing...'; btn.disabled=true;
-  try {
-      const accts=await fetch('/api/session/list').then(r=>r.json());
-      for(const a of accts){ 
-          if(a.id) {
-              await fetch('/api/session/refresh?id=' + a.id);
-          } 
+    document.getElementById('user-modal-title').innerText = 'Edit User';
+    fetch('/api/admin/users').then(r=>r.json()).then(d=>{
+      const u = d.find(x=>x.id==id);
+      if(u) {
+        document.getElementById('user-fname').value = u.first_name||'';
+        document.getElementById('user-lname').value = u.last_name||'';
+        document.getElementById('user-username').value = u.username;
+        document.getElementById('user-email').value = u.email;
+        document.getElementById('user-tier').value = u.tier||'Free';
+        document.getElementById('user-role').value = u.role||'user';
+        document.getElementById('user-verified').value = u.verified ? '1' : '0';
+        document.getElementById('user-password').value = '';
       }
-      loadAdmin();
-  } catch(e) { console.error(e); }
-  btn.textContent='↻ Refresh Active Session'; btn.disabled=false;
-}
-
-// Background auto refresh session interval (every 10 min)
-setInterval(() => {
-    fetch('/api/session/list').then(r=>r.json()).then(async accts => {
-        for(const a of accts){ 
-            if(a.id) {
-                console.log('[Background Refresh] Keeping session alive for:', a.email);
-                await fetch('/api/session/refresh?id=' + a.id, {method: 'POST'}).catch(e=>{});
-            }
-        }
-    }).catch(e=>{});
-}, 600000);
-
-async function clearAllAccounts(){
-  if(confirm('Are you sure you want to delete ALL accounts?')) {
-    try {
-      const accts=await fetch('/api/session/list').then(r=>r.json());
-      for(const a of accts){ if(a.id) await fetch('/api/session/accounts/'+a.id,{method:'DELETE'}); }
-      loadAdmin();
-    } catch(e) { customAlert('Failed: ' + e.message); }
+    });
   }
+  m.style.display = 'flex';
+  checkAdminPwStrength(''); // reset validation state
 }
-
-// --- TUNNEL (LocalTunnel) ---
-async function checkTunnelStatus(){
-  try{
-    const r=await fetch('/api/admin/tunnel/status');
-    const d=await r.json();
-    document.getElementById('t-status').textContent=d.running?'🟢 Active':'⚪ Inactive';
-    document.getElementById('t-status').style.color=d.running?'#22c55e':'#94a3b8';
-    document.getElementById('t-url').innerHTML=d.url?'<a href="'+d.url+'" target="_blank" style="color:#60a5fa;text-decoration:none;font-weight:600;">'+d.url+'</a>':'-';
-    document.getElementById('t-start-btn').style.display=d.running?'none':'';
-    document.getElementById('t-stop-btn').style.display=d.running?'':'none';
-    if(d.log && d.log.length){
-      const logEl=document.getElementById('t-log');
-      logEl.style.display='block';
-      logEl.textContent=d.log.join('\\\\n');
-    }
-  }catch(e){}
-}
-checkTunnelStatus();
-
-async function startTunnel(){
-  const btn=document.getElementById('t-start-btn');
-  btn.disabled=true;btn.textContent='Starting Tunnel...';
-  try{
-    const r=await fetch('/api/admin/tunnel/start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
-      subdomain:document.getElementById('t-subdomain').value
-    })});
-    const d=await r.json();
-    if(d.error){customAlert(d.error);btn.disabled=false;btn.textContent='🚀 Mulai Tunnel';return;}
-    checkTunnelStatus();
-  }catch(e){customAlert('Failed: '+e)}
-  btn.disabled=false;btn.textContent='🚀 Mulai Tunnel';
-}
-async function stopTunnel(){
-  await fetch('/api/admin/tunnel/stop',{method:'POST'});
-  checkTunnelStatus();
-}
-
-// --- USER CRUD ---
-function openUserModal(id = null) {
-  document.getElementById('user-modal').style.display = 'flex';
-  const isEdit = id !== null;
-  document.getElementById('user-modal-title').textContent = isEdit ? 'Edit User' : 'Add User';
-  document.getElementById('user-pw-hint').style.display = isEdit ? 'inline' : 'none';
-  
-  const unameEl = document.getElementById('user-username');
-  const emailEl = document.getElementById('user-email');
-  unameEl.readOnly = isEdit;
-  emailEl.readOnly = isEdit;
-  unameEl.style.opacity = isEdit ? '0.6' : '1';
-  emailEl.style.opacity = isEdit ? '0.6' : '1';
-
-  if (isEdit) {
-    const user = _usersData.find(u => u.id === id);
-    document.getElementById('user-id').value = user.id;
-    document.getElementById('user-fname').value = user.first_name || '';
-    document.getElementById('user-lname').value = user.last_name || '';
-    unameEl.value = user.username;
-    emailEl.value = user.email;
-    document.getElementById('user-tier').value = user.tier || 'Free';
-    document.getElementById('user-role').value = user.role;
-    document.getElementById('user-verified').value = user.verified ? '1' : '0';
-    document.getElementById('user-password').value = '';
-  } else {
-    document.getElementById('user-id').value = '';
-    document.getElementById('user-fname').value = '';
-    document.getElementById('user-lname').value = '';
-    unameEl.value = '';
-    emailEl.value = '';
-    document.getElementById('user-tier').value = 'Free';
-    document.getElementById('user-role').value = 'user';
-    document.getElementById('user-verified').value = '0';
-    document.getElementById('user-password').value = '';
-  }
-}
-
-function closeUserModal() {
-  document.getElementById('user-modal').style.display = 'none';
-}
-
+function closeUserModal() { document.getElementById('user-modal').style.display = 'none'; }
 async function saveUser() {
-  const id = document.getElementById('user-id').value;
-  const data = {
+  const payload = {
     first_name: document.getElementById('user-fname').value,
     last_name: document.getElementById('user-lname').value,
     username: document.getElementById('user-username').value,
     email: document.getElementById('user-email').value,
     tier: document.getElementById('user-tier').value,
     role: document.getElementById('user-role').value,
-    verified: parseInt(document.getElementById('user-verified').value),
+    verified: document.getElementById('user-verified').value === '1' ? 1 : 0,
     password: document.getElementById('user-password').value
   };
-
-  const method = id ? 'PUT' : 'POST';
-  const url = id ? '/api/admin/users/' + id : '/api/admin/users';
-
-  const res = await fetch(url, {
-    method: method,
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(data)
-  });
-  const result = await res.json();
-  if (result.success) {
-    closeUserModal();
-    loadAdmin();
+  
+  if (_editUid) {
+    await fetch('/api/admin/users/' + _editUid, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
   } else {
-    customAlert('Error: ' + result.error);
-  }
-}
-
-function deleteUser(id) {
-  if(confirm('Are you sure you want to delete this user?')) {
-    fetch('/api/admin/users/' + id, { method: 'DELETE' }).then(res=>res.json()).then(result => {
-        if (result.success) loadAdmin();
-        else customAlert('Error: ' + result.error);
+    await fetch('/api/admin/users', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
     });
   }
+  
+  closeUserModal();
+  loadAdmin();
 }
 
-setInterval(() => {
-    fetch('/api/session/list').then(r=>r.json()).then(async accts => {
-        for(const a of accts){ 
-            if(a.id) {
-                console.log('[Background Refresh] Keeping session alive for:', a.email);
-                await fetch('/api/session/refresh?id=' + a.id, {method: 'POST'}).catch(e=>{});
-            }
-        }
-    }).catch(e=>{});
-}, 600000);
+async function loadAccounts() {
+  try {
+    const rAccts = await fetch('/api/session/list');
+    const accts = await rAccts.json();
+    const isHealthy = (a) => a.healthy !== false && a.healthy !== 'false' && a.healthy !== 'False';
+    const isEnabled = (a) => a.enabled !== false && a.enabled !== 'false' && a.enabled !== 'False';
+    document.getElementById('accounts-info').innerHTML = accts.length ? accts.map(a => {
+      const h = isHealthy(a);
+      const en = isEnabled(a);
+      const toggleBg = en ? '#22c55e' : '#6b7280';
+      const togglePos = en ? 'right:2px' : 'left:2px';
+      let statusDot = h ? '#22c55e' : '#ef4444';
+      let statusText = h ? 'Connected' : 'Disconnected';
+      let statusInfoHtml = '';
 
-// --- MODEL QUOTA RENDERER ---
+      if (_autoRefreshStatus[a.id] === 'refreshing') {
+          statusDot = '#eab308';
+          statusText = 'Refreshing session...';
+      } else if (_autoRefreshStatus[a.id] === 'connected') {
+          statusDot = '#22c55e';
+          statusText = 'Connected';
+      } else if (_autoRefreshStatus[a.id] === 'error') {
+          statusDot = '#ef4444';
+          statusText = 'Refresh failed';
+          statusInfoHtml = '<div style="font-size:10px; color:#f87171; margin-top:2px;" title="Session expired, please reconnect this account.">Session expired, please reconnect this account.</div>';
+      } else if (_autoRefreshStatus[a.id] === 'expired') {
+          statusDot = '#ef4444';
+          statusText = 'Expired';
+          statusInfoHtml = '<div style="font-size:10px; color:#f87171; margin-top:2px;" title="Session expired, please reconnect this account.">Session expired, please reconnect this account.</div>';
+      }
+      
+      return `<div style="background:linear-gradient(135deg,#1a1b1e 0%,#1e2024 100%);border:1px solid rgba(255,255,255,0.07);border-radius:14px;transition:border-color .2s;${en?'':'opacity:0.5;'}" onmouseover="this.style.borderColor='rgba(99,102,241,0.3)'" onmouseout="this.style.borderColor='rgba(255,255,255,0.07)'">
+        <div style="padding:16px 20px;display:flex;justify-content:space-between;align-items:center;background:rgba(255,255,255,0.02);border-bottom:1px solid rgba(255,255,255,0.05);">
+          <div style="display:flex;align-items:center;gap:12px;">
+            <div style="width:38px;height:38px;border-radius:10px;background:linear-gradient(135deg,#4f46e5,#06b6d4);display:flex;align-items:center;justify-content:center;flex-shrink:0;">
+              <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 100 100" fill="none"><path d="M50 15 L15 85 Q 25 85 30 75 L50 35 L70 75 Q 75 85 85 85 Z" fill="#fff"/></svg>
+            </div>
+            <div style="overflow:hidden;">
+              <div style="font-weight:600;font-size:14px;color:#f1f5f9;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:160px;" title="${escapeHtml(a.email||a.folder)}">${escapeHtml(a.email||a.folder)}</div>
+              <div style="display:flex;align-items:center;gap:5px;margin-top:3px;">
+                <span style="width:6px;height:6px;border-radius:50%;background:${statusDot};display:inline-block;box-shadow:0 0 4px ${statusDot};"></span>
+                <span style="font-size:11px;color:${statusDot};font-weight:500;">${statusText}</span>
+              </div>
+              ${statusInfoHtml}
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <button onclick="refreshSingleAccount('${a.id}', this)" title="Refresh Token" style="padding:0;width:30px;height:30px;min-width:30px;border-radius:8px;background:rgba(99,102,241,0.1);border:1px solid rgba(99,102,241,0.2);color:#818cf8;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:all .2s;"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg></button>
+            <button onclick="deleteAccount('${a.id}')" title="Delete Account" style="padding:0;width:30px;height:30px;min-width:30px;border-radius:8px;background:rgba(239,68,68,0.08);border:1px solid rgba(239,68,68,0.15);color:#f87171;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:all .2s;"><svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg></button>
+            <div onclick="toggleAccountEnabled('${a.id}', ${en})" title="${en?'Disable':'Enable'} Account" style="width:38px;height:21px;background:${toggleBg};border-radius:11px;position:relative;cursor:pointer;flex-shrink:0;"><div style="width:17px;height:17px;background:#fff;border-radius:50%;position:absolute;top:1px;${togglePos};transition:all .3s;"></div></div>
+          </div>
+        </div>
+        <div style="padding:14px 20px;">
+          <div style="font-size:10px;font-weight:600;color:#475569;letter-spacing:0.08em;text-transform:uppercase;margin-bottom:10px;">Quota Usage</div>
+          ${renderModelQuotaHtml(a)}
+        </div>
+      </div>`;
+    }).join('') : '<div style="grid-column:1/-1;padding:32px;background:rgba(0,0,0,0.2);border-radius:12px;text-align:center;color:#94a3b8;">No connected API accounts found.</div>';
+  } catch (e) {}
+}
+
 function renderModelQuotaHtml(a) {
-    let isHealthy = true;
-    if (a && (a.healthy === false || a.healthy === 'false' || a.healthy === 'False')) {
-        isHealthy = false;
+  const MODEL_DISPLAY_NAMES = {
+      'gemini-3.5-flash-low':     'Gemini 3.5 Flash (Medium)',
+      'gemini-3-flash-agent':     'Gemini 3.5 Flash (High)',
+      'gemini-3.1-pro-low':       'Gemini 3.1 Pro (Low)',
+      'gemini-3.1-pro-high':      'Gemini 3.1 Pro (High)',
+      'claude-sonnet-4-6':        'Claude Sonnet 4.6 (Thinking)',
+      'claude-opus-4-6-thinking': 'Claude Opus 4.6 (Thinking)',
+      'gpt-oss-120b-medium':      'GPT-OSS 120B (Medium)'
+  };
+  let html = '<div style="display:flex; flex-direction:column; gap:16px;">';
+  if (a.quotas && Object.keys(a.quotas).length > 0) {
+      Object.entries(a.quotas).forEach(([mKey, q]) => {
+          const displayName = MODEL_DISPLAY_NAMES[mKey] || mKey;
+          const lim = parseInt(q.limit_requests || 1000);
+          const rem = parseInt(q.remaining_requests || 0);
+          const pct = Math.min(100, Math.max(0, Math.round((rem / lim) * 100)));
+          const isExhausted = pct === 0;
+          const color = pct >= 80 ? '#10b981' : pct >= 40 ? '#f59e0b' : pct > 0 ? '#ef4444' : '#7f1d1d';
+          const textColors = pct >= 80 ? '#10b981' : pct >= 40 ? '#f59e0b' : '#ef4444';
+          const initialCountdownText = q.reset_requests ? formatRefreshCountdown(q.reset_requests) : '';
+
+          // Segmented Progress Bar (10 segments)
+          let segmentedBarHtml = '';
+          const numSegments = 10;
+          const activeSegments = Math.round(pct / 10);
+          for (let idx = 0; idx < numSegments; idx++) {
+              const isActive = idx < activeSegments;
+              const segBg = isExhausted ? 'rgba(239, 68, 68, 0.08)' : (isActive ? color : 'rgba(255,255,255,0.05)');
+              segmentedBarHtml += `<div style="flex:1;height:100%;background:${segBg};border-radius:1px;transition:background 0.3s;"></div>`;
+          }
+
+          const pctLabel = isExhausted ? 'Exhausted' : `${pct}%`;
+          const used = lim - rem;
+          const usageChange = used > 0 ? `<span style="font-size:9px;color:#f87171;margin-left:3px;font-weight:600;">(-${used})</span>` : '';
+
+          html += `<div style="display:flex;flex-direction:column;gap:5px;">
+              <!-- Row 1: Model Name & Countdown -->
+              <div style="display:flex;justify-content:space-between;font-size:11px;align-items:center;">
+                  <span style="font-weight:600;color:#e2e8f0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:170px;" title="${displayName}">${displayName}</span>
+                  <span style="color:#94a3b8;font-size:11px;" data-reset-at="${q.reset_requests || ''}">${initialCountdownText}</span>
+              </div>
+              <!-- Row 2: Segmented Progress Bar -->
+              <div style="display:flex;gap:3px;height:6px;align-items:center;background:rgba(0,0,0,0.15);padding:1px;border-radius:3px;border:1px solid rgba(255,255,255,0.02);">
+                  ${segmentedBarHtml}
+              </div>
+              <!-- Row 3: Usage Numbers & Percentage -->
+              <div style="display:flex;justify-content:space-between;font-size:10px;font-weight:500;">
+                  <span style="color:#64748b;">${isExhausted ? '<span style="color:#f87171;font-weight:600;">Quota exhausted</span>' : `Remaining: ${rem}/${lim}${usageChange}`}</span>
+                  <span style="font-weight:700;color:${textColors};">${pctLabel}</span>
+              </div>
+          </div>`;
+      });
+  } else {
+      html += `<div style="font-size:11px;color:#94a3b8;">No quota data available.</div>`;
+  }
+  html += '</div>';
+  return html;
+}
+
+// OAuth and Account Actions
+async function startOAuth(){
+  const w = window.open('about:blank', 'ag_oauth', 'width=520,height=640,menubar=no,toolbar=no,location=yes');
+  if(w) w.document.write('<div style="font-family:sans-serif;padding:20px;background:#050508;color:#fff;">Loading Google Login...</div>');
+  try {
+    const r=await fetch('/api/oauth/start',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+    const d=await r.json();
+    if(d.error){ alert(d.error); if(w) w.close(); return; }
+    if(w) w.location.href = d.url;
+  } catch(e){ if(w) w.close(); }
+}
+async function refreshAccounts(btn){
+  const origText = btn.innerText;
+  btn.innerText = 'Refreshing...';
+  btn.disabled = true;
+  try {
+    const r = await fetch('/api/session/refresh_all',{method:'POST'});
+    if (!r.ok) {
+      let errText = 'Unknown Error';
+      let debugInfo = { endpoint: '/api/session/refresh_all', status: r.status, origin: window.location.origin, referer: window.location.href };
+      try {
+        const d = await r.json();
+        errText = d.error || errText;
+      } catch(e) {
+        errText = await r.text().catch(() => 'Failed to parse response');
+      }
+      
+      let title = 'Refresh Failed';
+      let msg = errText;
+      if (r.status === 403 && (errText.includes('CSRF') || errText.includes('Origin') || errText.includes('Referer'))) {
+        title = 'Refresh failed: domain production belum terdaftar sebagai trusted origin.';
+        msg = 'Silakan periksa konfigurasi CSRF_TRUSTED_ORIGINS atau header reverse proxy Anda.';
+      }
+      showAdminToast(title, msg, false, debugInfo);
+    } else {
+      showAdminToast('Refresh Berhasil', 'Semua sesi aktif berhasil di-refresh.', true);
+      loadAdmin();
     }
-
-    const pct = isHealthy ? 100 : 0;
-    const barColor = isHealthy ? '#10b981' : '#ef4444';
-    const bgBarColor = isHealthy ? 'rgba(16,185,129,0.2)' : 'rgba(239,68,68,0.2)';
-    const textStatus = isHealthy ? 'Active (100%)' : 'Exhausted (0%)';
-    const valText = isHealthy ? '1,000 / 1,000 remaining' : '0 / 1,000 remaining';
-    const nextRefText = isHealthy ? 'in 5h 0m' : 'Now';
-
-    let html = '<div style="display:flex; flex-direction:column; gap:18px;">';
-    html += 
-        '<div style="display:flex; align-items:center;">' +
-            '<div style="width:240px; display:flex; align-items:center; gap:10px;">' +
-                '<div style="width:12px; height:12px; border-radius:50%; background:' + barColor + '; box-shadow:0 0 6px ' + barColor + ';"></div>' +
-                '<span style="font-size:15px; font-weight:600; color:#fff; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">All Models Quota Usage</span>' +
-            '</div>' +
-            '<div style="width:180px; font-size:14px; color:#9ca3af;">' + valText + '</div>' +
-            '<div style="flex:1; height:4px; background:' + bgBarColor + '; border-radius:2px; margin:0 20px; position:relative;">' +
-                '<div style="position:absolute; left:0; top:0; height:100%; width:' + pct + '%; background:' + barColor + '; border-radius:2px; box-shadow:0 0 8px ' + barColor + ';"></div>' +
-            '</div>' +
-            '<div style="width:110px; display:flex; justify-content:space-between; align-items:center;">' +
-                '<span style="font-size:14px; font-weight:600; color:' + barColor + ';">' + pct + '%</span>' +
-                '<span style="font-size:14px; font-weight:600; color:#fff;">' + nextRefText + '</span>' +
-            '</div>' +
-        '</div>';
-    html += '</div>';
-    return html;
+  } catch(e){ 
+    showAdminToast('Refresh Error', e.message || e, false, { error: e.stack || e.message }); 
+  }
+  btn.innerText = origText;
+  btn.disabled = false;
+}
+async function refreshSingleAccount(id, btn){
+  const origHtml = btn.innerHTML;
+  btn.style.opacity = '0.5';
+  btn.disabled = true;
+  try {
+    const r = await fetch('/api/session/refresh?id='+id, {method:'POST'});
+    let debugInfo = { endpoint: '/api/session/refresh?id='+id, status: r.status, origin: window.location.origin, referer: window.location.href };
+    
+    if (!r.ok) {
+      let errText = 'Unknown Error';
+      try {
+        const d = await r.json();
+        errText = d.error || errText;
+      } catch(e) {
+        errText = await r.text().catch(() => 'Failed to parse response');
+      }
+      
+      let title = 'Refresh Failed';
+      let msg = errText;
+      if (r.status === 403 && (errText.includes('CSRF') || errText.includes('Origin') || errText.includes('Referer'))) {
+        title = 'Refresh failed: domain production belum terdaftar sebagai trusted origin.';
+        msg = 'Silakan periksa konfigurasi CSRF_TRUSTED_ORIGINS atau header reverse proxy Anda.';
+      }
+      showAdminToast(title, msg, false, debugInfo);
+    } else {
+      const d = await r.json();
+      if (!d.success && !d.ok) {
+        showAdminToast('Refresh Failed', d.error || 'Failed to refresh session', false, d);
+      } else {
+        showAdminToast('Refresh Berhasil', 'Sesi berhasil diperbarui.', true);
+      }
+    }
+  } catch(e){ 
+    showAdminToast('Refresh Error', e.message || e, false, { error: e.stack || e.message }); 
+  }
+  btn.style.opacity = '1';
+  btn.disabled = false;
+  loadAccounts();
+}
+async function deleteAccount(id){
+  if(!confirm('Remove this account? This cannot be undone.')) return;
+  try {
+    await fetch('/api/session/accounts/'+id, {method:'DELETE'});
+  } catch(e){}
+  loadAccounts();
+}
+async function toggleAccountEnabled(id, curr){
+  try {
+    await fetch('/api/session/toggle?id='+id, {method:'POST'});
+  } catch(e){}
+  loadAccounts();
+}
+async function clearAllAccounts(){
+  if(!confirm('Clear ALL accounts? You will be logged out.')) return;
+  try {
+    await fetch('/api/session/clear', {method:'POST'});
+  } catch(e){}
+  loadAccounts();
 }
 
-// Countdown Logic
-function updateCountdowns() {
-    document.querySelectorAll('.refresh-cd').forEach(el => {
-        let mins = parseInt(el.getAttribute('data-time'));
-        if(mins > 0) {
-            let h = Math.floor(mins / 60);
-            let m = mins % 60;
-            el.innerHTML = h + ' hours, ' + m + ' minutes';
-            el.setAttribute('data-time', mins - 1);
-        } else {
-            el.innerHTML = 'Refreshed!';
+window.addEventListener('message', function(e) {
+    if(e.data && e.data.type === 'oauth_callback' && e.data.url) {
+        fetch('/api/oauth/callback', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({ url: e.data.url })
+        }).then(r => r.json()).then(d => {
+            if (d.ok) loadAdmin();
+            else alert(d.error);
+        });
+    }
+});
+
+function formatRefreshCountdown(resetAt) {
+  if (!resetAt) return '';
+  const diffMs = new Date(resetAt).getTime() - Date.now();
+
+  if (diffMs <= 0) {
+    return "Refreshing now";
+  }
+
+  const totalMinutes = Math.floor(diffMs / 60000);
+  const days = Math.floor(totalMinutes / 1440);
+  const hours = Math.floor((totalMinutes % 1440) / 60);
+  const minutes = totalMinutes % 60;
+
+  if (days > 0) {
+    return `Refreshes in ${days} days, ${hours} hours`;
+  }
+
+  if (hours > 0) {
+    return `Refreshes in ${hours} hours, ${minutes} minutes`;
+  }
+
+  return `Refreshes in ${minutes} minutes`;
+}
+
+function startCountdownTimer() {
+  setInterval(() => {
+    document.querySelectorAll('[data-reset-at]').forEach(el => {
+      const resetAt = el.getAttribute('data-reset-at');
+      if (!resetAt) return;
+      const formatted = formatRefreshCountdown(resetAt);
+      if (el.textContent !== formatted) {
+        el.textContent = formatted;
+        if (formatted === "Refreshing now" && !el.dataset.refetched) {
+          el.dataset.refetched = "true";
+          setTimeout(() => {
+            loadAccounts();
+          }, 3000);
         }
+      }
     });
+  }, 1000);
 }
-setInterval(updateCountdowns, 60000); // per minute
-setTimeout(updateCountdowns, 100); // initial run
+
+// Init
+try { loadAdmin(); } catch(e) { console.error('Init loadAdmin failed:', e); }
+try { startCountdownTimer(); } catch(e) { console.error('Init countdown failed:', e); }
+try { setInterval(loadAdmin, 15000); } catch(e) { console.error('Init interval failed:', e); }
 
 </script>
-</body></html>'''
+</body></html>
+'''
